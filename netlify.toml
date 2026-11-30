@@ -1,7 +1,7 @@
 "$schema" = "https://open-api.netlify.com/netlify.schema.json"
 
 [build]
-  command = "npm --prefix frontend ci && npm --prefix frontend run build"
+  command = "npm run build"
   publish = "static"
 
 [functions]
@@ -9,12 +9,12 @@
   node_bundler = "esbuild"
 
 [dev]
-  command = "npm --prefix frontend run dev"
+  command = "npm --workspace frontend run dev"
   targetPort = 5173
   port = 8888
   autoLaunch = false
 
 [[redirects]]
-  from = "/*"
+  from = "/r/*"
   to = "/index.html"
   status = 200

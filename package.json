@@ -3,9 +3,12 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
+  "workspaces": [
+    "frontend"
+  ],
   "scripts": {
     "dev": "netlify dev",
-    "build": "npm --prefix frontend run build",
+    "build": "npm --workspace frontend run build",
     "db:migrate": "netlify database migrations apply",
     "db:status": "netlify database status",
     "typecheck": "tsc -p netlify/tsconfig.json --noEmit && tsc -p frontend/tsconfig.json --noEmit"

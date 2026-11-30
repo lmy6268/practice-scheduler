@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import type { Room } from "../types";
 import { Icon } from "./Icon";
+import { useDialog } from "./DialogProvider";
 import { InfoTooltip } from "./InfoTooltip";
 import { PasswordInput } from "./PasswordInput";
 import { addDaysYmd, formatHourLabel, generateDateRange, getTodayYmd } from "../utils/schedule";
@@ -21,6 +22,7 @@ export function HostSettingsModal({
   onSaveSettings,
   onDeleteRoom,
 }: HostSettingsModalProps) {
+  const { confirm } = useDialog();
   const sortedDates = [...(room.dates || [])].sort();
 
   const [title, setTitle] = useState(room.title || "");
@@ -36,7 +38,6 @@ export function HostSettingsModal({
   );
   const [startHour, setStartHour] = useState(room.startHour);
   const [endHour, setEndHour] = useState(room.endHour);
-  const [responsesClosed, setResponsesClosed] = useState(Boolean(room.responsesClosed));
   const [roles, setRoles] = useState<string[]>([...(room.roles || [])]);
   const [newRole, setNewRole] = useState("");
   const [newInvitePassword, setNewInvitePassword] = useState("");
@@ -64,6 +65,23 @@ export function HostSettingsModal({
     setNewRole("");
   };
 
+  const applyDeadlineConstraint = (nextDeadline: string) => {
+    if (room.scheduleMode !== "dates" || !nextDeadline || !practiceEndDate) return;
+    if (practiceEndDate > nextDeadline) {
+      if (!practiceStartDate || nextDeadline >= practiceStartDate) {
+        setPracticeEndDate(nextDeadline);
+        setFieldErrors((prev) => ({ ...prev, dates: undefined }));
+      } else {
+        setFieldErrors((prev) => ({
+          ...prev,
+          dates: "연습 종료일은 마감일을 넘길 수 없습니다.",
+        }));
+      }
+    } else if (fieldErrors.dates) {
+      setFieldErrors((prev) => ({ ...prev, dates: undefined }));
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg("");
@@ -77,6 +95,8 @@ export function HostSettingsModal({
     if (room.scheduleMode === "dates") {
       if (!practiceStartDate || !practiceEndDate || practiceStartDate > practiceEndDate) {
         errs.dates = "연습 시작일과 종료일을 올바르게 선택해 주세요.";
+      } else if (deadlineEnabled && deadlineDate && practiceEndDate > deadlineDate) {
+        errs.dates = "연습 종료일은 마감일을 넘길 수 없습니다.";
       }
     }
     if (startHour >= endHour) {
@@ -94,13 +114,19 @@ export function HostSettingsModal({
     }
 
     setFieldErrors({});
+    const ok = await confirm({
+      title: "방 설정을 저장할까요?",
+      message: "변경한 설정이 방의 모든 참여자에게 바로 반영됩니다.",
+      icon: "settings",
+      confirmLabel: "저장",
+    });
+    if (!ok) return;
     const payload: Record<string, any> = {
       title: cleanTitle,
       teamName: teamNameEnabled ? teamName.trim() : "",
       deadlineDate: deadlineEnabled ? deadlineDate : "",
       startHour,
       endHour,
-      responsesClosed,
       roles,
     };
     if (pw) {
@@ -134,9 +160,13 @@ export function HostSettingsModal({
   };
 
   const handleDelete = async () => {
-    const confirmed = window.confirm(
-      `'${room.title}' 방을 삭제하시겠습니까?\n참여자 일정과 확정된 일정도 모두 삭제되며 복구할 수 없습니다.`
-    );
+    const confirmed = await confirm({
+      title: "방을 삭제할까요?",
+      message: `'${room.title}' 방의 참여자 일정과 확정된 일정이 모두 삭제되며 복구할 수 없습니다.`,
+      icon: "alert",
+      tone: "danger",
+      confirmLabel: "삭제하기",
+    });
     if (!confirmed) return;
     setErrorMsg("");
     setDeleting(true);
@@ -244,7 +274,7 @@ export function HostSettingsModal({
                 </label>
                 <InfoTooltip
                   label="마감일 안내"
-                  text="설정하면 방 상단에 D-Day가 자동으로 표시됩니다."
+                  text="설정하면 방 상단에 D-Day가 표시되며, 마감일이 되면 응답이 자동으로 마감됩니다. 연습 종료일은 마감일을 넘길 수 없습니다."
                 />
               </div>
               <label className="toggle-switch">
@@ -256,10 +286,14 @@ export function HostSettingsModal({
                     const checked = e.target.checked;
                     setDeadlineEnabled(checked);
                     if (checked) {
+                      const nextDeadline = deadlineDate || addDaysYmd(getTodayYmd(), 30);
                       if (!deadlineDate) {
-                        setDeadlineDate(addDaysYmd(getTodayYmd(), 30));
+                        setDeadlineDate(nextDeadline);
                       }
+                      applyDeadlineConstraint(nextDeadline);
                       setTimeout(() => deadlineInputRef.current?.focus(), 0);
+                    } else if (fieldErrors.dates) {
+                      setFieldErrors((prev) => ({ ...prev, dates: undefined }));
                     }
                   }}
                 />
@@ -274,7 +308,11 @@ export function HostSettingsModal({
                   id="editDeadlineDate"
                   className="input"
                   value={deadlineDate}
-                  onChange={(e) => setDeadlineDate(e.target.value)}
+                  onChange={(e) => {
+                    const nextDeadline = e.target.value;
+                    setDeadlineDate(nextDeadline);
+                    applyDeadlineConstraint(nextDeadline);
+                  }}
                 />
               </div>
             )}
@@ -297,6 +335,7 @@ export function HostSettingsModal({
                     id="editPracticeStartDate"
                     className={`input${fieldErrors.dates ? " input-error" : ""}`}
                     value={practiceStartDate}
+                    max={deadlineEnabled && deadlineDate ? deadlineDate : undefined}
                     onChange={(e) => {
                       setPracticeStartDate(e.target.value);
                       if (fieldErrors.dates) setFieldErrors((prev) => ({ ...prev, dates: undefined }));
@@ -310,6 +349,7 @@ export function HostSettingsModal({
                     id="editPracticeEndDate"
                     className={`input${fieldErrors.dates ? " input-error" : ""}`}
                     value={practiceEndDate}
+                    max={deadlineEnabled && deadlineDate ? deadlineDate : undefined}
                     onChange={(e) => {
                       setPracticeEndDate(e.target.value);
                       if (fieldErrors.dates) setFieldErrors((prev) => ({ ...prev, dates: undefined }));
@@ -423,29 +463,6 @@ export function HostSettingsModal({
                 <Icon name="plus" className="ui-icon-sm" />
                 <span>추가</span>
               </button>
-            </div>
-          </div>
-
-          <div className="form-group optional-field-group">
-            <div className="optional-toggle-row">
-              <div className="label-with-info">
-                <label htmlFor="editResponsesClosedToggle" className="form-label">
-                  응답 마감
-                </label>
-                <InfoTooltip
-                  label="응답 마감 안내"
-                  text="켜면 새로운 참여자 등록과 기존 일정 수정이 모두 잠깁니다. 언제든 다시 해제할 수 있습니다."
-                />
-              </div>
-              <label className="toggle-switch">
-                <input
-                  type="checkbox"
-                  id="editResponsesClosedToggle"
-                  checked={responsesClosed}
-                  onChange={(e) => setResponsesClosed(e.target.checked)}
-                />
-                <span className="toggle-slider" aria-hidden="true" />
-              </label>
             </div>
           </div>
 

@@ -36,6 +36,29 @@ export function nowIso(): string {
   )}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
 }
 
+export function getTodayKstYmd(): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Seoul",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const y = parts.find((p) => p.type === "year")?.value ?? "";
+  const m = parts.find((p) => p.type === "month")?.value ?? "";
+  const d = parts.find((p) => p.type === "day")?.value ?? "";
+  return `${y}-${m}-${d}`;
+}
+
+function isDeadlineReached(deadlineDate?: string): boolean {
+  const clean = (deadlineDate || "").trim();
+  if (!clean) return false;
+  return getTodayKstYmd() >= clean;
+}
+
+function isRoomResponsesClosed(room: RoomRecord): boolean {
+  return Boolean(room.responsesClosed) || isDeadlineReached(room.deadlineDate);
+}
+
 export function slugifyId(prefix = "room"): string {
   return `${prefix}-${crypto.randomBytes(6).toString("hex")}`;
 }
@@ -200,7 +223,7 @@ export function sanitizeRoom(room: RoomRecord, user: UserRecord | null) {
     startHour: room.startHour,
     endHour: room.endHour,
     intervalMinutes: room.intervalMinutes,
-    responsesClosed: Boolean(room.responsesClosed),
+    responsesClosed: isRoomResponsesClosed(room),
     createdAt: room.createdAt || "",
     participants,
     myParticipant,
@@ -221,7 +244,7 @@ function summarizeRoom(room: RoomRecord, user: UserRecord | null) {
     scheduleMode: room.scheduleMode,
     participantCount: room.participants.length,
     confirmedCount: room.confirmedSchedules.length,
-    responsesClosed: Boolean(room.responsesClosed),
+    responsesClosed: isRoomResponsesClosed(room),
     createdAt: room.createdAt || "",
   };
 }
@@ -282,6 +305,9 @@ export async function createRoom(payload: Record<string, any>, user: UserRecord)
   const practiceEnd = sanitizeDateStr(payload.practiceEndDate ?? "", "연습 종료일");
   if (practiceStart && practiceEnd && practiceStart > practiceEnd) {
     throw new HttpError(400, "연습 시작일은 종료일보다 빠르거나 같아야 합니다.");
+  }
+  if (deadlineDate && practiceEnd && practiceEnd > deadlineDate) {
+    throw new HttpError(400, "연습 종료일은 마감일을 넘길 수 없습니다.");
   }
 
   const invitePassword = String(payload.invitePassword || "").trim();
@@ -348,7 +374,7 @@ export async function getRoomMeta(roomId: string) {
     title: room.title,
     deadlineDate: room.deadlineDate || "",
     scheduleMode: room.scheduleMode,
-    responsesClosed: Boolean(room.responsesClosed),
+    responsesClosed: isRoomResponsesClosed(room),
   };
 }
 
@@ -381,6 +407,14 @@ export async function updateRoom(roomId: string, user: UserRecord, payload: Reco
   if (newStart && newEnd && newStart > newEnd) {
     throw new HttpError(400, "연습 시작일은 종료일보다 빠르거나 같아야 합니다.");
   }
+  if (
+    ("deadlineDate" in payload || "practiceStartDate" in payload || "practiceEndDate" in payload) &&
+    room.deadlineDate &&
+    newEnd &&
+    newEnd > room.deadlineDate
+  ) {
+    throw new HttpError(400, "연습 종료일은 마감일을 넘길 수 없습니다.");
+  }
   room.practiceStartDate = newStart;
   room.practiceEndDate = newEnd;
 
@@ -399,7 +433,14 @@ export async function updateRoom(roomId: string, user: UserRecord, payload: Reco
   }
 
   if ("responsesClosed" in payload) {
-    room.responsesClosed = Boolean(payload.responsesClosed);
+    const nextClosed = Boolean(payload.responsesClosed);
+    if (!nextClosed && isDeadlineReached(room.deadlineDate)) {
+      throw new HttpError(
+        400,
+        "마감일이 지나 응답을 다시 열 수 없습니다. 방 설정에서 마감일을 변경하거나 해제해 주세요."
+      );
+    }
+    room.responsesClosed = nextClosed;
   }
 
   const startHour = "startHour" in payload ? Number(payload.startHour) : room.startHour;
@@ -462,10 +503,6 @@ export async function upsertParticipant(
   const room = await getRoomOrThrow(roomId);
   verifyRoomAccess(room, user, invitePassword);
 
-  if (room.responsesClosed) {
-    throw new HttpError(403, "응답이 마감되어 더 이상 일정을 등록하거나 수정할 수 없습니다.");
-  }
-
   let existing: ParticipantRecord | undefined;
   if (userToken) {
     existing = room.participants.find((p) => p.userToken === userToken);
@@ -474,10 +511,14 @@ export async function upsertParticipant(
     existing = room.participants.find((p) => p.kakaoId === kakaoId);
   }
 
-  const cleanName = name.slice(0, 30);
-  if (room.roles.length > 0 && !roles.length) {
-    throw new HttpError(400, "역할을 선택해 주세요.");
+  if (isRoomResponsesClosed(room)) {
+    const isScheduleUpdate = "availability" in payload || "memos" in payload;
+    if (!existing || isScheduleUpdate) {
+      throw new HttpError(403, "응답이 마감되어 더 이상 일정을 등록하거나 수정할 수 없습니다.");
+    }
   }
+
+  const cleanName = name.slice(0, 30);
 
   let saved: ParticipantRecord;
   if (existing) {

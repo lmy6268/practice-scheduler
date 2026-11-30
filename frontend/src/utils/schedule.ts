@@ -195,10 +195,8 @@ export function removeStoredPassword(roomId: string): void {
 export function buildInviteText(room: Room, invitePw = "", fallbackPw = ""): string {
   const url = `${window.location.origin}/r/${encodeURIComponent(room.id)}`;
   const pw = invitePw || room.invitePassword || fallbackPw || "";
-  const ddayInfo = formatDeadlineDday(room.deadlineDate);
   return [
     `[${room.title}] 일정 조율방이 열렸습니다.`,
-    ddayInfo ? `프로젝트 마감: ${room.deadlineDate} (${ddayInfo.text})` : null,
     ``,
     `1. 링크로 참여하기`,
     `- 접속 링크: ${url}`,

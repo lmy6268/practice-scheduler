@@ -6,11 +6,13 @@ interface HeaderProps {
   view: ViewName;
   auth: AuthState;
   currentRoom: Room | null;
+  hasParticipant: boolean;
   leavingRoom: boolean;
   onGoHome: () => void;
   onBack: () => void;
   onEditName: () => void;
   onLogout: () => void;
+  onOpenPersonalSettings: () => void;
   onCopyInvite: () => void;
   onOpenHostSettings: () => void;
   onLeaveRoom: () => void;
@@ -20,11 +22,13 @@ export function Header({
   view,
   auth,
   currentRoom,
+  hasParticipant,
   leavingRoom,
   onGoHome,
   onBack,
   onEditName,
   onLogout,
+  onOpenPersonalSettings,
   onCopyInvite,
   onOpenHostSettings,
   onLeaveRoom,
@@ -139,6 +143,18 @@ export function Header({
 
           {isWorkspace && currentRoom && (
             <div id="headerWorkspaceActions" className="header-actions">
+              {hasParticipant && (
+                <button
+                  type="button"
+                  id="openPersonalSettingsBtn"
+                  className="ws-icon-btn"
+                  title="개인 설정"
+                  aria-label="개인 설정"
+                  onClick={onOpenPersonalSettings}
+                >
+                  <Icon name="user" className="ui-icon-sm" />
+                </button>
+              )}
               <button
                 type="button"
                 id="copyInviteBtn"

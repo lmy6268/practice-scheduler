@@ -130,9 +130,33 @@ export function HomeView({
       }));
       return;
     }
+    if (deadlineEnabled && deadlineDate && nextEnd > deadlineDate) {
+      setCreateErrors((prev) => ({
+        ...prev,
+        dates: "연습 종료일은 마감일을 넘길 수 없습니다.",
+      }));
+      return;
+    }
     const range = generateDateRange(nextStart, nextEnd);
     if (range.length >= 120) {
       showToast("연습 기간은 최대 120일까지 설정할 수 있습니다.");
+    }
+  };
+
+  const applyDeadlineConstraint = (nextDeadline: string) => {
+    if (!nextDeadline || !practiceEndDate) return;
+    if (practiceEndDate > nextDeadline) {
+      if (!practiceStartDate || nextDeadline >= practiceStartDate) {
+        setPracticeEndDate(nextDeadline);
+        setCreateErrors((prev) => ({ ...prev, dates: undefined }));
+      } else {
+        setCreateErrors((prev) => ({
+          ...prev,
+          dates: "연습 종료일은 마감일을 넘길 수 없습니다.",
+        }));
+      }
+    } else if (createErrors.dates) {
+      setCreateErrors((prev) => ({ ...prev, dates: undefined }));
     }
   };
 
@@ -153,6 +177,8 @@ export function HomeView({
     }
     if (!dates.length) {
       errs.dates = "연습 시작일과 종료일을 올바르게 선택해 주세요.";
+    } else if (deadlineEnabled && deadlineDate && practiceEndDate > deadlineDate) {
+      errs.dates = "연습 종료일은 마감일을 넘길 수 없습니다.";
     }
     if (startHour >= endHour) {
       errs.time = "시작 시각은 종료 시각보다 빨라야 합니다.";
@@ -430,7 +456,7 @@ export function HomeView({
                     </label>
                     <InfoTooltip
                       label="마감일 안내"
-                      text="설정하면 방 상단에 D-Day가 자동으로 표시됩니다."
+                      text="설정하면 방 상단에 D-Day가 표시되며, 마감일이 되면 응답이 자동으로 마감됩니다. 연습 종료일은 마감일을 넘길 수 없습니다."
                     />
                   </div>
                   <label className="toggle-switch">
@@ -442,10 +468,14 @@ export function HomeView({
                         const checked = e.target.checked;
                         setDeadlineEnabled(checked);
                         if (checked) {
+                          const nextDeadline = deadlineDate || addDaysYmd(getTodayYmd(), 30);
                           if (!deadlineDate) {
-                            setDeadlineDate(addDaysYmd(getTodayYmd(), 30));
+                            setDeadlineDate(nextDeadline);
                           }
+                          applyDeadlineConstraint(nextDeadline);
                           setTimeout(() => deadlineInputRef.current?.focus(), 0);
+                        } else if (createErrors.dates) {
+                          setCreateErrors((prev) => ({ ...prev, dates: undefined }));
                         }
                       }}
                     />
@@ -460,7 +490,11 @@ export function HomeView({
                       id="createDeadlineDate"
                       className="input"
                       value={deadlineDate}
-                      onChange={(e) => setDeadlineDate(e.target.value)}
+                      onChange={(e) => {
+                        const nextDeadline = e.target.value;
+                        setDeadlineDate(nextDeadline);
+                        applyDeadlineConstraint(nextDeadline);
+                      }}
                     />
                   </div>
                 )}
@@ -553,29 +587,29 @@ export function HomeView({
 
               <div className="form-group">
                 <span className="form-label">연습 기간</span>
-                <div id="createDatesPickerWrap" className="date-picker-panel">
-                  <div className="date-range-inputs">
-                    <label className="field-inline">
-                      <span>시작일</span>
-                      <input
-                        type="date"
-                        id="createPracticeStartDate"
-                        className={`input${createErrors.dates ? " input-error" : ""}`}
-                        value={practiceStartDate}
-                        onChange={(e) => handleDateRangeChange(e.target.value, practiceEndDate)}
-                      />
-                    </label>
-                    <label className="field-inline">
-                      <span>종료일</span>
-                      <input
-                        type="date"
-                        id="createPracticeEndDate"
-                        className={`input${createErrors.dates ? " input-error" : ""}`}
-                        value={practiceEndDate}
-                        onChange={(e) => handleDateRangeChange(practiceStartDate, e.target.value)}
-                      />
-                    </label>
-                  </div>
+                <div id="createDatesPickerWrap" className="date-range-inputs">
+                  <label className="field-inline">
+                    <span>시작일</span>
+                    <input
+                      type="date"
+                      id="createPracticeStartDate"
+                      className={`input${createErrors.dates ? " input-error" : ""}`}
+                      value={practiceStartDate}
+                      max={deadlineEnabled && deadlineDate ? deadlineDate : undefined}
+                      onChange={(e) => handleDateRangeChange(e.target.value, practiceEndDate)}
+                    />
+                  </label>
+                  <label className="field-inline">
+                    <span>종료일</span>
+                    <input
+                      type="date"
+                      id="createPracticeEndDate"
+                      className={`input${createErrors.dates ? " input-error" : ""}`}
+                      value={practiceEndDate}
+                      max={deadlineEnabled && deadlineDate ? deadlineDate : undefined}
+                      onChange={(e) => handleDateRangeChange(practiceStartDate, e.target.value)}
+                    />
+                  </label>
                 </div>
                 {createErrors.dates && (
                   <p className="field-error" role="alert">

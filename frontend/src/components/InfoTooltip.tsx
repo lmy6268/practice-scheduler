@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "./Icon";
+import { formatGuideText } from "../utils/text";
 
 interface InfoTooltipProps {
   label: string;
@@ -16,10 +17,23 @@ export function InfoTooltip({ label, text }: InfoTooltipProps) {
     const el = wrapRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    if (rect.left > window.innerWidth - 150) {
-      setAlign("align-right");
-    } else if (rect.left < 150) {
+    let boundsLeft = 0;
+    let boundsRight = window.innerWidth;
+
+    const clipParent = el.closest(".modal-card, .card");
+    if (clipParent) {
+      const parentRect = clipParent.getBoundingClientRect();
+      boundsLeft = Math.max(boundsLeft, parentRect.left);
+      boundsRight = Math.min(boundsRight, parentRect.right);
+    }
+
+    const spaceLeft = rect.left - boundsLeft;
+    const spaceRight = boundsRight - rect.right;
+
+    if (spaceLeft < 140 && spaceRight >= spaceLeft) {
       setAlign("align-left");
+    } else if (spaceRight < 140 && spaceLeft > spaceRight) {
+      setAlign("align-right");
     } else {
       setAlign("");
     }
@@ -76,7 +90,7 @@ export function InfoTooltip({ label, text }: InfoTooltipProps) {
         <Icon name="info" className="ui-icon-sm" />
       </button>
       <span className="info-tooltip" role="tooltip">
-        {text}
+        {formatGuideText(text)}
       </span>
     </span>
   );

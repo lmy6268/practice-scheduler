@@ -25,11 +25,14 @@ import {
   removeStoredPassword,
   setStoredPassword,
 } from "./utils/schedule";
+import { hasSeenGuide, startWorkspaceGuide } from "./utils/guide";
 import { Header } from "./components/Header";
+import { useDialog } from "./components/DialogProvider";
 import { ToastContainer } from "./components/ToastContainer";
 import { InviteModal } from "./components/InviteModal";
 import { ConfirmModal } from "./components/ConfirmModal";
 import { HostSettingsModal } from "./components/HostSettingsModal";
+import { PersonalSettingsModal } from "./components/PersonalSettingsModal";
 import { LoginView } from "./views/LoginView";
 import { NameSetupView } from "./views/NameSetupView";
 import { HomeView } from "./views/HomeView";
@@ -38,6 +41,7 @@ import { IdentityView } from "./views/IdentityView";
 import { WorkspaceView } from "./views/WorkspaceView";
 
 export default function App() {
+  const { openDialog, confirm } = useDialog();
   const [view, setView] = useState<ViewName>("login");
   const [booted, setBooted] = useState(false);
 
@@ -90,6 +94,7 @@ export default function App() {
     startTime: string;
   } | null>(null);
   const [hostSettingsOpen, setHostSettingsOpen] = useState(false);
+  const [personalSettingsOpen, setPersonalSettingsOpen] = useState(false);
   const [leavingRoom, setLeavingRoom] = useState(false);
   const [togglingResponsesClosed, setTogglingResponsesClosed] = useState(false);
 
@@ -98,7 +103,9 @@ export default function App() {
   const authRef = useRef(auth);
   authRef.current = auth;
 
-  const isAnyModalOpen = Boolean(inviteModalData || confirmModalData || hostSettingsOpen);
+  const isAnyModalOpen = Boolean(
+    inviteModalData || confirmModalData || hostSettingsOpen || personalSettingsOpen
+  );
 
   useEffect(() => {
     if (!isAnyModalOpen) return;
@@ -378,541 +385,655 @@ export default function App() {
     };
   }, [loadAndRenderHome, openRoomById]);
 
-  // Browser back/forward navigation
+  // 첫 로그인 사용자 가이드 (홈 화면 진입 시 1회)
   useEffect(() => {
-    const handlePopState = () => {
-      if (!authRef.current.authenticated) {
-        setLoginError("");
-        navigateView("login");
-        return;
-      }
-      const rid = extractRoomIdFromLocation();
-      if (rid) openRoomById(rid, false);
-      else loadAndRenderHome(false);
-    };
-    window.addEventListener("popstate", handlePopState);
-    return () => window.removeEventListener("popstate", handlePopState);
-  }, [loadAndRenderHome, navigateView, openRoomById]);
+    const u = auth.user;
+    const userId = (u && (u.userToken || u.kakaoId || u.id)) || "";
+    const inEditor =
+      view === "workspace" &&
+      activeTab === "input" &&
+      Boolean(currentParticipant) &&
+      !currentRoom?.responsesClosed;
+    if (!booted || !inEditor || !auth.authenticated || !userId || isAnyModalOpen) return;
+    if (hasSeenGuide(userId)) return;
+    const timer = window.setTimeout(() => startWorkspaceGuide(userId), 600);
+    return () => window.clearTimeout(timer);
+  }, [booted, view, activeTab, currentParticipant, currentRoom?.responsesClosed, isAnyModalOpen, auth.authenticated, auth.user]);
 
-  // Handlers
-  const handleKakaoLogin = () => {
-    if (!auth.configured) {
-      showToast(".env에 KAKAO_REST_API_KEY를 먼저 설정해 주세요.");
+// Browser back/forward navigation
+useEffect(() => {
+  const handlePopState = () => {
+    if (!authRef.current.authenticated) {
+      setLoginError("");
+      navigateView("login");
       return;
     }
-    const nextPath = window.location.pathname || "/";
-    window.location.href = `/auth/kakao/login?next=${encodeURIComponent(nextPath)}`;
+    const rid = extractRoomIdFromLocation();
+    if (rid) openRoomById(rid, false);
+    else loadAndRenderHome(false);
   };
+  window.addEventListener("popstate", handlePopState);
+  return () => window.removeEventListener("popstate", handlePopState);
+}, [loadAndRenderHome, navigateView, openRoomById]);
 
-  const handleSubmitName = async (name: string) => {
-    const data = await request<{ user: AuthState["user"] }>("/api/auth/me", {
-      method: "PUT",
-      body: JSON.stringify({ name }),
+// Handlers
+const handleKakaoLogin = () => {
+  if (!auth.configured) {
+    showToast(".env에 KAKAO_REST_API_KEY를 먼저 설정해 주세요.");
+    return;
+  }
+  const nextPath = window.location.pathname || "/";
+  window.location.href = `/auth/kakao/login?next=${encodeURIComponent(nextPath)}`;
+};
+
+const handleSubmitName = async (name: string) => {
+  const data = await request<{ user: AuthState["user"] }>("/api/auth/me", {
+    method: "PUT",
+    body: JSON.stringify({ name }),
+  });
+  setAuth((prev) => ({ ...prev, user: data.user }));
+  showToast("이름이 저장되었습니다!");
+  const roomId = extractRoomIdFromLocation();
+  if (roomId) {
+    await openRoomById(roomId, false, true);
+  } else {
+    await loadAndRenderHome(false, "join", true);
+  }
+};
+
+const handleLogout = async () => {
+  const ok = await confirm({
+    title: "로그아웃할까요?",
+    message: "로그아웃하면 로그인 화면으로 이동합니다.",
+    icon: "log-out",
+    confirmLabel: "로그아웃",
+  });
+  if (!ok) return;
+  try {
+    await request("/api/auth/logout", { method: "POST" });
+  } catch {
+    // Ignore network errors on logout
+  }
+  setAuth((prev) => ({ ...prev, authenticated: false, user: null }));
+  setCurrentRoom(null);
+  setCurrentParticipant(null);
+  setMyRooms([]);
+  if (window.location.pathname !== "/") {
+    window.history.pushState(null, "", "/");
+  }
+  setLoginError("");
+  navigateView("login");
+  showToast("로그아웃되었습니다.");
+};
+
+const handleJoinByLink = async (roomId: string, pw: string) => {
+  const data = await request<{ room: Room }>(
+    `/api/rooms/${encodeURIComponent(roomId)}/verify`,
+    {
+      method: "POST",
+      body: JSON.stringify({ password: pw }),
+    }
+  );
+  window.history.pushState(null, "", `/r/${encodeURIComponent(data.room.id)}`);
+  enterRoom(data.room, pw);
+};
+
+const handleCreateRoom = async (payload: Record<string, any>, invitePassword: string) => {
+  try {
+    const data = await request<{ room: Room }>("/api/rooms", {
+      method: "POST",
+      body: JSON.stringify(payload),
     });
-    setAuth((prev) => ({ ...prev, user: data.user }));
-    showToast("이름이 저장되었습니다!");
-    const roomId = extractRoomIdFromLocation();
-    if (roomId) {
-      await openRoomById(roomId, false, true);
-    } else {
-      await loadAndRenderHome(false, "join", true);
+    setStoredPassword(data.room.id, invitePassword);
+    const previewText = buildInviteText(data.room, invitePassword);
+    setInviteModalData({ room: data.room, password: invitePassword, previewText });
+    return data.room;
+  } catch (err: any) {
+    showToast(err?.message || "방 생성에 실패했습니다.");
+    return null;
+  }
+};
+
+const handleVerifyGatePassword = async (pw: string) => {
+  const data = await request<{ room: Room }>(
+    `/api/rooms/${encodeURIComponent(gateRoomId)}/verify`,
+    {
+      method: "POST",
+      body: JSON.stringify({ password: pw }),
     }
-  };
+  );
+  enterRoom(data.room, pw);
+};
 
-  const handleLogout = async () => {
-    try {
-      await request("/api/auth/logout", { method: "POST" });
-    } catch {
-      // Ignore network errors on logout
+const handleSubmitIdentity = async (name: string, roles: string[]) => {
+  if (!currentRoom) return;
+  const data = await request<{ room: Room; participant: Participant }>(
+    `/api/rooms/${encodeURIComponent(currentRoom.id)}/participants`,
+    {
+      method: "POST",
+      headers: currentRoomPassword ? { "X-Room-Password": currentRoomPassword } : {},
+      body: JSON.stringify({ name, roles }),
     }
-    setAuth((prev) => ({ ...prev, authenticated: false, user: null }));
-    setCurrentRoom(null);
-    setCurrentParticipant(null);
-    setMyRooms([]);
-    if (window.location.pathname !== "/") {
-      window.history.pushState(null, "", "/");
+  );
+  setCurrentRoom(data.room);
+  activateParticipantAndEnterWorkspace(data.room, data.participant, "input");
+  showToast(`${name}님으로 입장했습니다!`);
+};
+
+const handleSavePersonalSettings = async (name: string, roles: string[]) => {
+  if (!currentRoom) return;
+  const data = await request<{ room: Room; participant: Participant }>(
+    `/api/rooms/${encodeURIComponent(currentRoom.id)}/participants`,
+    {
+      method: "POST",
+      headers: currentRoomPassword ? { "X-Room-Password": currentRoomPassword } : {},
+      body: JSON.stringify({ name, roles }),
     }
-    setLoginError("");
-    navigateView("login");
-    showToast("로그아웃되었습니다.");
-  };
+  );
+  setCurrentRoom(data.room);
+  setCurrentParticipant({ ...data.participant });
+  setPersonalSettingsOpen(false);
+  showToast("개인 설정이 저장되었습니다!");
+};
 
-  const handleJoinByLink = async (roomId: string, pw: string) => {
-    const data = await request<{ room: Room }>(
-      `/api/rooms/${encodeURIComponent(roomId)}/verify`,
-      {
-        method: "POST",
-        body: JSON.stringify({ password: pw }),
-      }
-    );
-    window.history.pushState(null, "", `/r/${encodeURIComponent(data.room.id)}`);
-    enterRoom(data.room, pw);
-  };
-
-  const handleCreateRoom = async (payload: Record<string, any>, invitePassword: string) => {
-    try {
-      const data = await request<{ room: Room }>("/api/rooms", {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
-      setStoredPassword(data.room.id, invitePassword);
-      const previewText = buildInviteText(data.room, invitePassword);
-      setInviteModalData({ room: data.room, password: invitePassword, previewText });
-      return data.room;
-    } catch (err: any) {
-      showToast(err?.message || "방 생성에 실패했습니다.");
-      return null;
+const handleSetSlotState = useCallback((slotKey: string, nextState: "available" | "none") => {
+  setAvailability((prev) => {
+    if (nextState === "none") {
+      if (!(slotKey in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[slotKey];
+      return copy;
     }
-  };
+    if (prev[slotKey] === "available") return prev;
+    return { ...prev, [slotKey]: "available" };
+  });
+}, []);
 
-  const handleVerifyGatePassword = async (pw: string) => {
-    const data = await request<{ room: Room }>(
-      `/api/rooms/${encodeURIComponent(gateRoomId)}/verify`,
-      {
-        method: "POST",
-        body: JSON.stringify({ password: pw }),
-      }
-    );
-    enterRoom(data.room, pw);
-  };
+const handleChangeMemo = useCallback((day: string, value: string) => {
+  setMemos((prev) => {
+    if (value.trim()) return { ...prev, [day]: value };
+    const copy = { ...prev };
+    delete copy[day];
+    return copy;
+  });
+}, []);
 
-  const handleSubmitIdentity = async (name: string, roles: string[]) => {
-    if (!currentRoom) return;
+const handleSaveSchedule = async () => {
+  if (!currentRoom || !currentParticipant) return;
+  if (currentRoom.responsesClosed) {
+    showToast("응답이 마감되어 일정을 수정할 수 없습니다.");
+    return;
+  }
+  const ok = await confirm({
+    title: "내 일정을 저장할까요?",
+    message: "저장하면 결과 탭에서 팀원들과 함께 확인할 수 있습니다.",
+    icon: "check-circle",
+    confirmLabel: "저장",
+  });
+  if (!ok) return;
+  setSavingSchedule(true);
+  try {
     const data = await request<{ room: Room; participant: Participant }>(
       `/api/rooms/${encodeURIComponent(currentRoom.id)}/participants`,
       {
         method: "POST",
         headers: currentRoomPassword ? { "X-Room-Password": currentRoomPassword } : {},
-        body: JSON.stringify({ name, roles }),
+        body: JSON.stringify({
+          name: currentParticipant.name,
+          roles: currentParticipant.roles,
+          availability,
+          memos,
+        }),
       }
     );
     setCurrentRoom(data.room);
-    activateParticipantAndEnterWorkspace(data.room, data.participant, "input");
-    showToast(`${name}님으로 입장했습니다!`);
-  };
+    setCurrentParticipant({ ...data.participant });
+    showToast("내 일정이 저장되었습니다!");
+    setActiveTab("results");
+  } catch (err: any) {
+    showToast(err?.message || "저장에 실패했습니다.");
+  } finally {
+    setSavingSchedule(false);
+  }
+};
 
-  const handleSetSlotState = useCallback((slotKey: string, nextState: "available" | "none") => {
-    setAvailability((prev) => {
-      if (nextState === "none") {
-        if (!(slotKey in prev)) return prev;
-        const copy = { ...prev };
-        delete copy[slotKey];
-        return copy;
-      }
-      if (prev[slotKey] === "available") return prev;
-      return { ...prev, [slotKey]: "available" };
-    });
-  }, []);
+const handleCopyConfirmed = (item: ConfirmedSchedule) => {
+  if (!currentRoom) return;
+  copyText(buildConfirmedNoticeText(currentRoom, item), "카톡 확정 공지가 복사되었습니다!");
+};
 
-  const handleChangeMemo = useCallback((day: string, value: string) => {
-    setMemos((prev) => {
-      if (value.trim()) return { ...prev, [day]: value };
-      const copy = { ...prev };
-      delete copy[day];
-      return copy;
-    });
-  }, []);
-
-  const handleSaveSchedule = async () => {
-    if (!currentRoom || !currentParticipant) return;
-    if (currentRoom.responsesClosed) {
-      showToast("응답이 마감되어 일정을 수정할 수 없습니다.");
-      return;
-    }
-    setSavingSchedule(true);
-    try {
-      const data = await request<{ room: Room; participant: Participant }>(
-        `/api/rooms/${encodeURIComponent(currentRoom.id)}/participants`,
-        {
-          method: "POST",
-          headers: currentRoomPassword ? { "X-Room-Password": currentRoomPassword } : {},
-          body: JSON.stringify({
-            name: currentParticipant.name,
-            roles: currentParticipant.roles,
-            availability,
-            memos,
-          }),
-        }
-      );
-      setCurrentRoom(data.room);
-      setCurrentParticipant({ ...data.participant });
-      showToast("내 일정이 저장되었습니다!");
-      setActiveTab("results");
-    } catch (err: any) {
-      showToast(err?.message || "저장에 실패했습니다.");
-    } finally {
-      setSavingSchedule(false);
-    }
-  };
-
-  const handleCopyConfirmed = (item: ConfirmedSchedule) => {
-    if (!currentRoom) return;
-    copyText(buildConfirmedNoticeText(currentRoom, item), "카톡 확정 공지가 복사되었습니다!");
-  };
-
-  const handleDeleteConfirmed = async (cid: string) => {
-    if (!currentRoom) return;
-    if (!window.confirm("확정 일정을 취소할까요?")) return;
-    try {
-      const data = await request<{ room: Room }>(
-        `/api/rooms/${encodeURIComponent(currentRoom.id)}/confirm/${encodeURIComponent(cid)}`,
-        { method: "DELETE" }
-      );
-      setCurrentRoom(data.room);
-      showToast("확정 일정이 취소되었습니다.");
-    } catch (err: any) {
-      showToast(err?.message || "취소에 실패했습니다.");
-    }
-  };
-
-  const handleConfirmSchedule = async (payload: {
-    date: string;
-    startTime: string;
-    endTime: string;
-    location: string;
-    note: string;
-  }) => {
-    if (!currentRoom) return;
+const handleDeleteConfirmed = async (cid: string) => {
+  if (!currentRoom) return;
+  const ok = await confirm({
+    title: "확정 일정을 취소할까요?",
+    message: "취소한 확정 일정은 되돌릴 수 없습니다.",
+    icon: "alert",
+    tone: "danger",
+    confirmLabel: "일정 취소",
+    cancelLabel: "닫기",
+  });
+  if (!ok) return;
+  try {
     const data = await request<{ room: Room }>(
-      `/api/rooms/${encodeURIComponent(currentRoom.id)}/confirm`,
-      {
-        method: "POST",
-        body: JSON.stringify(payload),
-      }
+      `/api/rooms/${encodeURIComponent(currentRoom.id)}/confirm/${encodeURIComponent(cid)}`,
+      { method: "DELETE" }
     );
     setCurrentRoom(data.room);
-    setConfirmModalData(null);
-    showToast("연습 일정이 확정되었습니다!");
-  };
+    showToast("확정 일정이 취소되었습니다.");
+  } catch (err: any) {
+    showToast(err?.message || "취소에 실패했습니다.");
+  }
+};
 
-  const handleSaveHostSettings = async (payload: Record<string, any>, newInvitePassword: string) => {
-    if (!currentRoom) return;
+const handleConfirmSchedule = async (payload: {
+  date: string;
+  startTime: string;
+  endTime: string;
+  location: string;
+  note: string;
+}) => {
+  if (!currentRoom) return;
+  const data = await request<{ room: Room }>(
+    `/api/rooms/${encodeURIComponent(currentRoom.id)}/confirm`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
+  setCurrentRoom(data.room);
+  setConfirmModalData(null);
+  showToast("연습 일정이 확정되었습니다!");
+};
+
+const handleSaveHostSettings = async (payload: Record<string, any>, newInvitePassword: string) => {
+  if (!currentRoom) return;
+  const data = await request<{ room: Room }>(
+    `/api/rooms/${encodeURIComponent(currentRoom.id)}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }
+  );
+  const updated = data.room;
+  setCurrentRoom(updated);
+  if (newInvitePassword) {
+    setCurrentRoomPassword(newInvitePassword);
+    setStoredPassword(updated.id, newInvitePassword);
+  }
+
+  const validRoleSet = new Set(updated.roles || []);
+  setFilterRoles((prev) => prev.filter((r) => validRoleSet.has(r)));
+
+  const validDateSet = new Set(updated.dates || []);
+  let nextEditorDay = editorActiveDay;
+  if (nextEditorDay && !validDateSet.has(nextEditorDay)) {
+    nextEditorDay = (updated.dates || []).find((d) => countDaySlots(availability, d) > 0) || "";
+    setEditorActiveDay(nextEditorDay);
+  }
+  let nextResultsDay = resultsActiveDay;
+  if (nextResultsDay && !validDateSet.has(nextResultsDay)) {
+    nextResultsDay = "";
+    setResultsActiveDay("");
+    setSelectedSlotKey("");
+  }
+  if (updated.scheduleMode === "dates" && (updated.dates || []).length) {
+    const dt = parseLocalDate(nextEditorDay || updated.dates[0]);
+    if (dt) {
+      setEditorCalendarYear(dt.getFullYear());
+      setEditorCalendarMonth(dt.getMonth());
+    }
+    const resDt = parseLocalDate(nextResultsDay || updated.dates[0]);
+    if (resDt) {
+      setResultsCalendarYear(resDt.getFullYear());
+      setResultsCalendarMonth(resDt.getMonth());
+    }
+  }
+
+  if (updated.responsesClosed) {
+    setActiveTab("results");
+  }
+  setHostSettingsOpen(false);
+  showToast("방 설정이 저장되었습니다!");
+};
+
+const handleToggleResponsesClosed = async () => {
+  if (!currentRoom || !currentRoom.isHost) {
+    showToast("방장만 응답 마감 상태를 변경할 수 있습니다.");
+    return;
+  }
+  const nextClosed = !Boolean(currentRoom.responsesClosed);
+  const ok = await confirm(
+    nextClosed
+      ? {
+        title: "응답을 마감할까요?",
+        message: "마감하면 새로운 참여자 등록과 기존 일정 수정이 모두 잠깁니다.",
+        icon: "lock",
+        confirmLabel: "응답 마감",
+      }
+      : {
+        title: "응답을 다시 열까요?",
+        message: "팀원들이 다시 일정을 등록·수정할 수 있게 됩니다.",
+        icon: "lock",
+        confirmLabel: "다시 열기",
+      }
+  );
+  if (!ok) return;
+  setTogglingResponsesClosed(true);
+  try {
     const data = await request<{ room: Room }>(
       `/api/rooms/${encodeURIComponent(currentRoom.id)}`,
       {
         method: "PUT",
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ responsesClosed: nextClosed }),
       }
     );
-    const updated = data.room;
-    setCurrentRoom(updated);
-    if (newInvitePassword) {
-      setCurrentRoomPassword(newInvitePassword);
-      setStoredPassword(updated.id, newInvitePassword);
-    }
-
-    const validRoleSet = new Set(updated.roles || []);
-    setFilterRoles((prev) => prev.filter((r) => validRoleSet.has(r)));
-
-    const validDateSet = new Set(updated.dates || []);
-    let nextEditorDay = editorActiveDay;
-    if (nextEditorDay && !validDateSet.has(nextEditorDay)) {
-      nextEditorDay = (updated.dates || []).find((d) => countDaySlots(availability, d) > 0) || "";
-      setEditorActiveDay(nextEditorDay);
-    }
-    let nextResultsDay = resultsActiveDay;
-    if (nextResultsDay && !validDateSet.has(nextResultsDay)) {
-      nextResultsDay = "";
-      setResultsActiveDay("");
-      setSelectedSlotKey("");
-    }
-    if (updated.scheduleMode === "dates" && (updated.dates || []).length) {
-      const dt = parseLocalDate(nextEditorDay || updated.dates[0]);
-      if (dt) {
-        setEditorCalendarYear(dt.getFullYear());
-        setEditorCalendarMonth(dt.getMonth());
-      }
-      const resDt = parseLocalDate(nextResultsDay || updated.dates[0]);
-      if (resDt) {
-        setResultsCalendarYear(resDt.getFullYear());
-        setResultsCalendarMonth(resDt.getMonth());
-      }
-    }
-
-    if (updated.responsesClosed) {
+    setCurrentRoom(data.room);
+    if (nextClosed) {
       setActiveTab("results");
     }
-    setHostSettingsOpen(false);
-    showToast("방 설정이 저장되었습니다!");
-  };
+    showToast(
+      nextClosed
+        ? "응답이 마감되었습니다. 더 이상 등록 및 수정이 불가합니다."
+        : "응답 마감이 해제되었습니다. 다시 일정을 등록·수정할 수 있습니다."
+    );
+  } catch (err: any) {
+    showToast(err?.message || "응답 마감 상태 변경에 실패했습니다.");
+  } finally {
+    setTogglingResponsesClosed(false);
+  }
+};
 
-  const handleToggleResponsesClosed = async () => {
-    if (!currentRoom || !currentRoom.isHost) {
-      showToast("방장만 응답 마감 상태를 변경할 수 있습니다.");
-      return;
-    }
-    const nextClosed = !Boolean(currentRoom.responsesClosed);
-    setTogglingResponsesClosed(true);
+const handleDeleteRoom = async () => {
+  if (!currentRoom || !currentRoom.isHost) {
+    showToast("방장만 방을 삭제할 수 있습니다.");
+    return;
+  }
+  await request(`/api/rooms/${encodeURIComponent(currentRoom.id)}`, {
+    method: "DELETE",
+  });
+  removeStoredPassword(currentRoom.id);
+  setCurrentRoom(null);
+  setCurrentRoomPassword("");
+  setHostSettingsOpen(false);
+  await loadAndRenderHome(true);
+  showToast("방이 삭제되었습니다.");
+};
+
+const handleShareInvite = async () => {
+  if (!currentRoom) return;
+  const inviteText = buildInviteText(currentRoom, "", currentRoomPassword);
+  const canNativeShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
+
+  const choice = await openDialog<"copy" | "share" | "cancel">({
+    title: "초대 링크를 공유할까요?",
+    message: "아래 초대 문구를 팀원들에게 보내 방에 초대할 수 있습니다.",
+    icon: "share",
+    preview: inviteText,
+    actions: [
+      { label: "취소", value: "cancel", variant: "ghost" },
+      ...(canNativeShare
+        ? [{ label: "공유하기", value: "share" as const, variant: "secondary" as const, icon: "share" as const }]
+        : []),
+      { label: "복사하기", value: "copy", variant: "primary", icon: "copy", autoFocus: true },
+    ],
+  });
+
+  if (choice === "copy") {
+    await copyText(inviteText, "방 초대 문구가 클립보드에 복사되었습니다!");
+    return;
+  }
+  if (choice === "share") {
     try {
-      const data = await request<{ room: Room }>(
-        `/api/rooms/${encodeURIComponent(currentRoom.id)}`,
-        {
-          method: "PUT",
-          body: JSON.stringify({ responsesClosed: nextClosed }),
-        }
-      );
-      setCurrentRoom(data.room);
-      if (nextClosed) {
-        setActiveTab("results");
-      }
-      showToast(
-        nextClosed
-          ? "응답이 마감되었습니다. 더 이상 등록 및 수정이 불가합니다."
-          : "응답 마감이 해제되었습니다. 다시 일정을 등록·수정할 수 있습니다."
-      );
+      await navigator.share({ title: `[${currentRoom.title}] 일정 조율방`, text: inviteText });
     } catch (err: any) {
-      showToast(err?.message || "응답 마감 상태 변경에 실패했습니다.");
-    } finally {
-      setTogglingResponsesClosed(false);
+      if (err?.name === "AbortError") return;
+      await copyText(inviteText, "공유에 실패해 초대 문구를 클립보드에 복사했습니다.");
     }
-  };
+  }
+};
 
-  const handleDeleteRoom = async () => {
-    if (!currentRoom || !currentRoom.isHost) {
-      showToast("방장만 방을 삭제할 수 있습니다.");
-      return;
+const handleLeaveRoom = async () => {
+  if (!currentRoom || currentRoom.isHost) return;
+  const confirmed = await confirm({
+    title: "방에서 나갈까요?",
+    message: `'${currentRoom.title}' 방에서 나가면 내 참여 정보와 등록한 일정이 삭제되며 내 방 목록에서도 제거됩니다.`,
+    icon: "log-out",
+    tone: "danger",
+    confirmLabel: "나가기",
+  });
+  if (!confirmed) return;
+
+  const myPid =
+    (currentRoom.myParticipant && currentRoom.myParticipant.id) ||
+    (currentParticipant && currentParticipant.id);
+
+  setLeavingRoom(true);
+  try {
+    if (myPid) {
+      await request(
+        `/api/rooms/${encodeURIComponent(currentRoom.id)}/participants/${encodeURIComponent(myPid)}`,
+        { method: "DELETE" }
+      );
     }
-    await request(`/api/rooms/${encodeURIComponent(currentRoom.id)}`, {
-      method: "DELETE",
-    });
     removeStoredPassword(currentRoom.id);
     setCurrentRoom(null);
+    setCurrentParticipant(null);
     setCurrentRoomPassword("");
-    setHostSettingsOpen(false);
     await loadAndRenderHome(true);
-    showToast("방이 삭제되었습니다.");
-  };
+    showToast("방에서 나갔습니다.");
+  } catch (err: any) {
+    showToast(err?.message || "방 나가기에 실패했습니다.");
+  } finally {
+    setLeavingRoom(false);
+  }
+};
 
-  const handleLeaveRoom = async () => {
-    if (!currentRoom || currentRoom.isHost) return;
-    const confirmed = window.confirm(
-      `'${currentRoom.title}' 방에서 나가시겠습니까?\n내 참여 정보와 등록한 일정이 삭제되며 내 방 목록에서도 제거됩니다.`
-    );
-    if (!confirmed) return;
+return (
+  <>
+    <Header
+      view={view}
+      auth={auth}
+      currentRoom={currentRoom}
+      hasParticipant={Boolean(currentParticipant || currentRoom?.myParticipant)}
+      leavingRoom={leavingRoom}
+      onGoHome={() => {
+        if (auth.authenticated) loadAndRenderHome(true);
+        else {
+          setLoginError("");
+          navigateView("login");
+        }
+      }}
+      onBack={() => loadAndRenderHome(true, currentRoom ? "join" : homeMode)}
+      onEditName={() => {
+        if (!auth.authenticated) return;
+        setNameSetupIsEdit(true);
+        navigateView("nameSetup");
+      }}
+      onLogout={handleLogout}
+      onOpenPersonalSettings={() => {
+        if (!currentRoom || !(currentParticipant || currentRoom.myParticipant)) return;
+        setPersonalSettingsOpen(true);
+      }}
+      onCopyInvite={handleShareInvite}
+      onOpenHostSettings={() => {
+        if (!currentRoom || !currentRoom.isHost) {
+          showToast("방장만 방 설정을 변경할 수 있습니다.");
+          return;
+        }
+        setHostSettingsOpen(true);
+      }}
+      onLeaveRoom={handleLeaveRoom}
+    />
 
-    const myPid =
-      (currentRoom.myParticipant && currentRoom.myParticipant.id) ||
-      (currentParticipant && currentParticipant.id);
+    <main className="app-main">
+      {booted && view === "login" && (
+        <LoginView auth={auth} errorMsg={loginError} onKakaoLogin={handleKakaoLogin} />
+      )}
 
-    setLeavingRoom(true);
-    try {
-      if (myPid) {
-        await request(
-          `/api/rooms/${encodeURIComponent(currentRoom.id)}/participants/${encodeURIComponent(myPid)}`,
-          { method: "DELETE" }
-        );
-      }
-      removeStoredPassword(currentRoom.id);
-      setCurrentRoom(null);
-      setCurrentParticipant(null);
-      setCurrentRoomPassword("");
-      await loadAndRenderHome(true);
-      showToast("방에서 나갔습니다.");
-    } catch (err: any) {
-      showToast(err?.message || "방 나가기에 실패했습니다.");
-    } finally {
-      setLeavingRoom(false);
-    }
-  };
+      {booted && view === "nameSetup" && (
+        <NameSetupView
+          isEdit={nameSetupIsEdit}
+          initialName={(auth.user && (auth.user.name || auth.user.nickname)) || ""}
+          onSubmitName={handleSubmitName}
+        />
+      )}
 
-  return (
-    <>
-      <Header
-        view={view}
-        auth={auth}
-        currentRoom={currentRoom}
-        leavingRoom={leavingRoom}
-        onGoHome={() => {
-          if (auth.authenticated) loadAndRenderHome(true);
-          else {
-            setLoginError("");
-            navigateView("login");
-          }
-        }}
-        onBack={() => loadAndRenderHome(true, currentRoom ? "join" : homeMode)}
-        onEditName={() => {
-          if (!auth.authenticated) return;
-          setNameSetupIsEdit(true);
-          navigateView("nameSetup");
-        }}
-        onLogout={handleLogout}
-        onCopyInvite={() => {
-          if (!currentRoom) return;
-          copyText(
-            buildInviteText(currentRoom, "", currentRoomPassword),
-            "방 초대 문구가 복사되었습니다!"
-          );
-        }}
-        onOpenHostSettings={() => {
-          if (!currentRoom || !currentRoom.isHost) {
-            showToast("방장만 방 설정을 변경할 수 있습니다.");
-            return;
-          }
-          setHostSettingsOpen(true);
-        }}
-        onLeaveRoom={handleLeaveRoom}
-      />
+      {booted && view === "home" && (
+        <HomeView
+          mode={homeMode}
+          myRooms={myRooms}
+          onChangeMode={setHomeMode}
+          onJoinByLink={handleJoinByLink}
+          onOpenRoom={(roomId) => openRoomById(roomId, true)}
+          onCreateRoom={handleCreateRoom}
+          showToast={showToast}
+        />
+      )}
 
-      <main className="app-main">
-        {booted && view === "login" && (
-          <LoginView auth={auth} errorMsg={loginError} onKakaoLogin={handleKakaoLogin} />
-        )}
+      {booted && view === "gate" && gateMeta && (
+        <GateView
+          meta={gateMeta}
+          onVerifyPassword={handleVerifyGatePassword}
+          onBackToHome={() => loadAndRenderHome(true)}
+        />
+      )}
 
-        {booted && view === "nameSetup" && (
-          <NameSetupView
-            isEdit={nameSetupIsEdit}
-            initialName={(auth.user && (auth.user.name || auth.user.nickname)) || ""}
-            onSubmitName={handleSubmitName}
-          />
-        )}
-
-        {booted && view === "home" && (
-          <HomeView
-            mode={homeMode}
-            myRooms={myRooms}
-            onChangeMode={setHomeMode}
-            onJoinByLink={handleJoinByLink}
-            onOpenRoom={(roomId) => openRoomById(roomId, true)}
-            onCreateRoom={handleCreateRoom}
-            showToast={showToast}
-          />
-        )}
-
-        {booted && view === "gate" && gateMeta && (
-          <GateView
-            meta={gateMeta}
-            onVerifyPassword={handleVerifyGatePassword}
-            onBackToHome={() => loadAndRenderHome(true)}
-          />
-        )}
-
-        {booted && view === "identity" && currentRoom && (
-          <IdentityView
-            room={currentRoom}
-            user={auth.user}
-            currentParticipant={currentParticipant}
-            onSubmitIdentity={handleSubmitIdentity}
-            onViewResults={() => {
-              setActiveTab("results");
-              navigateView("workspace");
-            }}
-          />
-        )}
-
-        {booted && view === "workspace" && currentRoom && (
-          <WorkspaceView
-            room={currentRoom}
-            activeTab={activeTab}
-            onSwitchTab={(tab) => {
-              if (!currentParticipant && !(currentRoom.responsesClosed && tab === "results")) {
-                navigateView("identity");
-                return;
-              }
-              setActiveTab(tab);
-            }}
-            togglingResponsesClosed={togglingResponsesClosed}
-            onToggleResponsesClosed={handleToggleResponsesClosed}
-            availability={availability}
-            memos={memos}
-            editorActiveDay={editorActiveDay}
-            editorCalendarYear={editorCalendarYear}
-            editorCalendarMonth={editorCalendarMonth}
-            savingSchedule={savingSchedule}
-            onSelectEditorDay={setEditorActiveDay}
-            onChangeEditorMonth={(y, m) => {
-              setEditorCalendarYear(y);
-              setEditorCalendarMonth(m);
-            }}
-            onSetSlotState={handleSetSlotState}
-            onChangeMemo={handleChangeMemo}
-            onSaveSchedule={handleSaveSchedule}
-            essentialOnly={essentialOnly}
-            filterRoles={filterRoles}
-            rosterStatusFilter={rosterStatusFilter}
-            rosterRoleFilter={rosterRoleFilter}
-            resultsActiveDay={resultsActiveDay}
-            selectedSlotKey={selectedSlotKey}
-            resultsCalendarYear={resultsCalendarYear}
-            resultsCalendarMonth={resultsCalendarMonth}
-            onToggleEssentialOnly={() => setEssentialOnly((prev) => !prev)}
-            onToggleFilterRole={(role) =>
-              setFilterRoles((prev) =>
-                prev.includes(role) ? prev.filter((r) => r !== role) : [...prev, role]
-              )
-            }
-            onClearFilters={() => {
-              setEssentialOnly(false);
-              setFilterRoles([]);
-            }}
-            onChangeRosterStatus={setRosterStatusFilter}
-            onChangeRosterRole={setRosterRoleFilter}
-            onSelectResultsDay={(day, bestSlotKey) => {
-              setResultsActiveDay(day);
-              setSelectedSlotKey(bestSlotKey);
-            }}
-            onCloseResultsDay={() => {
-              setResultsActiveDay("");
-              setSelectedSlotKey("");
-            }}
-            onSelectSlot={setSelectedSlotKey}
-            onChangeResultsMonth={(y, m) => {
-              setResultsCalendarYear(y);
-              setResultsCalendarMonth(m);
-            }}
-            onSelectRecommendation={(slotKey, dateKey, year, month) => {
-              setResultsActiveDay(dateKey);
-              setSelectedSlotKey(slotKey);
-              if (year !== null && month !== null) {
-                setResultsCalendarYear(year);
-                setResultsCalendarMonth(month);
-              }
-            }}
-            onCopyConfirmed={handleCopyConfirmed}
-            onDeleteConfirmed={handleDeleteConfirmed}
-            onOpenConfirmModal={(dateKey, startTime) => {
-              if (!currentRoom.isHost) {
-                showToast("방장만 일정을 확정할 수 있습니다.");
-                return;
-              }
-              setConfirmModalData({ dateKey, startTime });
-            }}
-          />
-        )}
-      </main>
-
-      {inviteModalData && (
-        <InviteModal
-          previewText={inviteModalData.previewText}
-          onCopy={() => copyText(inviteModalData.previewText, "카톡 초대 문구가 복사되었습니다!")}
-          onEnterRoom={() => {
-            const { room, password } = inviteModalData;
-            setInviteModalData(null);
-            window.history.pushState(null, "", `/r/${encodeURIComponent(room.id)}`);
-            enterRoom(room, password);
+      {booted && view === "identity" && currentRoom && (
+        <IdentityView
+          room={currentRoom}
+          user={auth.user}
+          currentParticipant={currentParticipant}
+          onSubmitIdentity={handleSubmitIdentity}
+          onViewResults={() => {
+            setActiveTab("results");
+            navigateView("workspace");
           }}
         />
       )}
 
-      {confirmModalData && currentRoom && (
-        <ConfirmModal
+      {booted && view === "workspace" && currentRoom && (
+        <WorkspaceView
           room={currentRoom}
-          dateKey={confirmModalData.dateKey}
-          initialStartTime={confirmModalData.startTime}
-          onClose={() => setConfirmModalData(null)}
-          onConfirm={handleConfirmSchedule}
+          activeTab={activeTab}
+          onSwitchTab={(tab) => {
+            if (!currentParticipant && !(currentRoom.responsesClosed && tab === "results")) {
+              navigateView("identity");
+              return;
+            }
+            setActiveTab(tab);
+          }}
+          togglingResponsesClosed={togglingResponsesClosed}
+          onToggleResponsesClosed={handleToggleResponsesClosed}
+          availability={availability}
+          memos={memos}
+          editorActiveDay={editorActiveDay}
+          editorCalendarYear={editorCalendarYear}
+          editorCalendarMonth={editorCalendarMonth}
+          savingSchedule={savingSchedule}
+          onSelectEditorDay={setEditorActiveDay}
+          onChangeEditorMonth={(y, m) => {
+            setEditorCalendarYear(y);
+            setEditorCalendarMonth(m);
+          }}
+          onSetSlotState={handleSetSlotState}
+          onChangeMemo={handleChangeMemo}
+          onSaveSchedule={handleSaveSchedule}
+          essentialOnly={essentialOnly}
+          filterRoles={filterRoles}
+          rosterStatusFilter={rosterStatusFilter}
+          rosterRoleFilter={rosterRoleFilter}
+          resultsActiveDay={resultsActiveDay}
+          selectedSlotKey={selectedSlotKey}
+          resultsCalendarYear={resultsCalendarYear}
+          resultsCalendarMonth={resultsCalendarMonth}
+          onToggleEssentialOnly={() => setEssentialOnly((prev) => !prev)}
+          onToggleFilterRole={(role) =>
+            setFilterRoles((prev) =>
+              prev.includes(role) ? prev.filter((r) => r !== role) : [...prev, role]
+            )
+          }
+          onClearFilters={() => {
+            setEssentialOnly(false);
+            setFilterRoles([]);
+          }}
+          onChangeRosterStatus={setRosterStatusFilter}
+          onChangeRosterRole={setRosterRoleFilter}
+          onSelectResultsDay={(day, bestSlotKey) => {
+            setResultsActiveDay(day);
+            setSelectedSlotKey(bestSlotKey);
+          }}
+          onCloseResultsDay={() => {
+            setResultsActiveDay("");
+            setSelectedSlotKey("");
+          }}
+          onSelectSlot={setSelectedSlotKey}
+          onChangeResultsMonth={(y, m) => {
+            setResultsCalendarYear(y);
+            setResultsCalendarMonth(m);
+          }}
+          onSelectRecommendation={(slotKey, dateKey, year, month) => {
+            setResultsActiveDay(dateKey);
+            setSelectedSlotKey(slotKey);
+            if (year !== null && month !== null) {
+              setResultsCalendarYear(year);
+              setResultsCalendarMonth(month);
+            }
+          }}
+          onCopyConfirmed={handleCopyConfirmed}
+          onDeleteConfirmed={handleDeleteConfirmed}
+          onOpenConfirmModal={(dateKey, startTime) => {
+            if (!currentRoom.isHost) {
+              showToast("방장만 일정을 확정할 수 있습니다.");
+              return;
+            }
+            setConfirmModalData({ dateKey, startTime });
+          }}
         />
       )}
+    </main>
 
-      {hostSettingsOpen && currentRoom && (
-        <HostSettingsModal
-          room={currentRoom}
-          onClose={() => setHostSettingsOpen(false)}
-          onSaveSettings={handleSaveHostSettings}
-          onDeleteRoom={handleDeleteRoom}
-        />
-      )}
+    {inviteModalData && (
+      <InviteModal
+        previewText={inviteModalData.previewText}
+        onCopy={() => copyText(inviteModalData.previewText, "카톡 초대 문구가 복사되었습니다!")}
+        onEnterRoom={() => {
+          const { room, password } = inviteModalData;
+          setInviteModalData(null);
+          window.history.pushState(null, "", `/r/${encodeURIComponent(room.id)}`);
+          enterRoom(room, password);
+        }}
+      />
+    )}
 
-      <ToastContainer toasts={toasts} />
-    </>
-  );
+    {confirmModalData && currentRoom && (
+      <ConfirmModal
+        room={currentRoom}
+        dateKey={confirmModalData.dateKey}
+        initialStartTime={confirmModalData.startTime}
+        onClose={() => setConfirmModalData(null)}
+        onConfirm={handleConfirmSchedule}
+      />
+    )}
+
+    {hostSettingsOpen && currentRoom && (
+      <HostSettingsModal
+        room={currentRoom}
+        onClose={() => setHostSettingsOpen(false)}
+        onSaveSettings={handleSaveHostSettings}
+        onDeleteRoom={handleDeleteRoom}
+      />
+    )}
+
+    {personalSettingsOpen && currentRoom && (currentParticipant || currentRoom.myParticipant) && (
+      <PersonalSettingsModal
+        room={currentRoom}
+        participant={(currentParticipant || currentRoom.myParticipant)!}
+        onClose={() => setPersonalSettingsOpen(false)}
+        onSavePersonalSettings={handleSavePersonalSettings}
+      />
+    )}
+
+    <ToastContainer toasts={toasts} />
+  </>
+);
 }

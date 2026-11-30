@@ -27,7 +27,6 @@ export function IdentityView({
   const [name, setName] = useState(defaultName);
   const [selectedRole, setSelectedRole] = useState(defaultRole);
   const [nameError, setNameError] = useState("");
-  const [roleError, setRoleError] = useState("");
   const [submitError, setSubmitError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -35,7 +34,6 @@ export function IdentityView({
     setName(defaultName);
     setSelectedRole(defaultRole);
     setNameError("");
-    setRoleError("");
     setSubmitError("");
   }, [room.id, defaultName, defaultRole]);
 
@@ -48,19 +46,12 @@ export function IdentityView({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setNameError("");
-    setRoleError("");
     setSubmitError("");
     const trimmed = name.trim();
-    let invalid = false;
     if (!trimmed) {
       setNameError("방에서 표시할 이름을 입력해 주세요. (예: 홍길동)");
-      invalid = true;
+      return;
     }
-    if (roomRoles.length > 0 && !selectedRole) {
-      setRoleError("참여할 역할을 하나 선택해 주세요.");
-      invalid = true;
-    }
-    if (invalid) return;
 
     setSubmitting(true);
     try {
@@ -163,29 +154,19 @@ export function IdentityView({
 
             {roomRoles.length > 0 && (
               <div id="identityRoleGroup" className="form-group">
-                <span className="form-label">
-                  내 역할 선택 <span className="req">*</span>
-                </span>
+                <span className="form-label">내 역할 선택</span>
                 <div id="identityRolePicker" className="role-picker-grid">
                   {roomRoles.map((role) => (
                     <button
                       key={role}
                       type="button"
                       className={`role-pick-btn${selectedRole === role ? " selected" : ""}`}
-                      onClick={() => {
-                        setSelectedRole(role);
-                        if (roleError) setRoleError("");
-                      }}
+                      onClick={() => setSelectedRole((prev) => (prev === role ? "" : role))}
                     >
                       {role}
                     </button>
                   ))}
                 </div>
-                {roleError && (
-                  <p className="field-error" role="alert">
-                    {roleError}
-                  </p>
-                )}
               </div>
             )}
 

@@ -1,5 +1,7 @@
 export interface AuthUser {
   id?: string;
+  userToken?: string;
+  kakaoId?: string;
   name?: string;
   nickname?: string;
   profileImage?: string;

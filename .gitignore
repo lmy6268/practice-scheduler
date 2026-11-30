@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+frontend/node_modules/
+
+# Build outputs
+static/
+dist/
+*.tsbuildinfo
+
+# Local Netlify state & env
+.netlify/
+.env
+.env.local
+.env.*.local
+
+# Local databases & caches
+*.db
+*.db-shm
+*.db-wal
+__pycache__/
+.DS_Store

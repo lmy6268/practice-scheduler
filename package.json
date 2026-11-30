@@ -1,0 +1,22 @@
+{
+  "name": "practice-scheduler",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "netlify dev",
+    "build": "npm --prefix frontend run build",
+    "db:migrate": "netlify database migrations apply",
+    "db:status": "netlify database status",
+    "typecheck": "tsc -p netlify/tsconfig.json --noEmit && tsc -p frontend/tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@netlify/database": "^2.0.4",
+    "@netlify/functions": "^6.1.2"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "netlify-cli": "^27.20.1",
+    "typescript": "^5.9.3"
+  }
+}

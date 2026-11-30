@@ -32,7 +32,8 @@ export function Header({
   const isWorkspace = view === "workspace" && Boolean(currentRoom);
   const teamName = String((currentRoom && currentRoom.teamName) || "").trim();
   const ddayInfo = currentRoom ? formatDeadlineDday(currentRoom.deadlineDate) : null;
-  const hasBadges = Boolean(teamName || ddayInfo);
+  const isClosed = Boolean(currentRoom && currentRoom.responsesClosed);
+  const hasBadges = Boolean(teamName || ddayInfo || isClosed);
 
   const user = auth.user;
   const displayName = user ? String(user.name || user.nickname || "").trim() : "";
@@ -88,6 +89,12 @@ export function Header({
                   >
                     <Icon name="flag" className="ui-icon-xs" />
                     <span>{ddayInfo.fullLabel}</span>
+                  </span>
+                )}
+                {isClosed && (
+                  <span id="wsClosedBadge" className="closed-badge">
+                    <Icon name="lock" className="ui-icon-xs" />
+                    <span>응답 마감</span>
                   </span>
                 )}
               </div>

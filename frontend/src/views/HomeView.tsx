@@ -37,6 +37,10 @@ export function HomeView({
   // Join form state
   const [joinLink, setJoinLink] = useState("");
   const [joinPassword, setJoinPassword] = useState("");
+  const [joinFieldErrors, setJoinFieldErrors] = useState<{
+    link?: string;
+    password?: string;
+  }>({});
   const [joinError, setJoinError] = useState("");
   const [joining, setJoining] = useState(false);
 
@@ -54,9 +58,18 @@ export function HomeView({
   const [practiceEndDate, setPracticeEndDate] = useState(() => addDaysYmd(todayStr, 20));
   const [startHour, setStartHour] = useState(9);
   const [endHour, setEndHour] = useState(22);
-  const [intervalMinutes, setIntervalMinutes] = useState(30);
+  const [createErrors, setCreateErrors] = useState<{
+    title?: string;
+    invitePw?: string;
+    dates?: string;
+    time?: string;
+  }>({});
   const [creating, setCreating] = useState(false);
 
+  const joinLinkInputRef = useRef<HTMLInputElement>(null);
+  const joinPwInputRef = useRef<HTMLInputElement>(null);
+  const createTitleInputRef = useRef<HTMLInputElement>(null);
+  const createPwInputRef = useRef<HTMLInputElement>(null);
   const teamNameInputRef = useRef<HTMLInputElement>(null);
   const deadlineInputRef = useRef<HTMLInputElement>(null);
 
@@ -65,14 +78,25 @@ export function HomeView({
     setJoinError("");
     const roomId = extractRoomIdFromInput(joinLink);
     const pw = joinPassword.trim();
+    const errs: { link?: string; password?: string } = {};
+
     if (!roomId) {
-      setJoinError("방 코드 또는 초대 링크를 입력해 주세요.");
+      errs.link = "공유받은 방 코드 또는 초대 링크를 입력해 주세요.";
+    }
+    if (!pw) {
+      errs.password = "숫자 6자리 방 비밀번호를 입력해 주세요.";
+    } else if (!/^\d{6}$/.test(pw)) {
+      errs.password = "방 비밀번호는 숫자 6자리로 입력해 주세요.";
+    }
+
+    if (errs.link || errs.password) {
+      setJoinFieldErrors(errs);
+      if (errs.link) joinLinkInputRef.current?.focus();
+      else joinPwInputRef.current?.focus();
       return;
     }
-    if (!/^\d{6}$/.test(pw)) {
-      setJoinError("방 비밀번호는 숫자 6자리로 입력해 주세요.");
-      return;
-    }
+
+    setJoinFieldErrors({});
     setJoining(true);
     try {
       await onJoinByLink(roomId, pw);
@@ -97,9 +121,13 @@ export function HomeView({
   const handleDateRangeChange = (nextStart: string, nextEnd: string) => {
     setPracticeStartDate(nextStart);
     setPracticeEndDate(nextEnd);
+    setCreateErrors((prev) => ({ ...prev, dates: undefined }));
     if (!nextStart || !nextEnd) return;
     if (nextStart > nextEnd) {
-      showToast("연습 시작일은 종료일보다 빨라야 합니다.");
+      setCreateErrors((prev) => ({
+        ...prev,
+        dates: "연습 시작일은 종료일보다 빠르거나 같아야 합니다.",
+      }));
       return;
     }
     const range = generateDateRange(nextStart, nextEnd);
@@ -110,26 +138,39 @@ export function HomeView({
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const errs: { title?: string; invitePw?: string; dates?: string; time?: string } = {};
+    const cleanTitle = title.trim();
+    const pw = invitePw.trim();
     const dates = generateDateRange(practiceStartDate, practiceEndDate);
+
+    if (!cleanTitle) {
+      errs.title = "방 이름을 입력해 주세요. (예: 연습 일정)";
+    }
+    if (!pw) {
+      errs.invitePw = "팀원이 입장할 때 사용할 숫자 6자리 비밀번호를 입력해 주세요.";
+    } else if (!/^\d{6}$/.test(pw)) {
+      errs.invitePw = "방 비밀번호는 숫자 6자리로 입력해 주세요.";
+    }
     if (!dates.length) {
-      showToast("연습 시작일과 종료일을 올바르게 입력해 주세요.");
-      return;
+      errs.dates = "연습 시작일과 종료일을 올바르게 선택해 주세요.";
     }
     if (startHour >= endHour) {
-      showToast("시작 시각은 종료 시각보다 빨라야 합니다.");
-      return;
+      errs.time = "시작 시각은 종료 시각보다 빨라야 합니다.";
     }
-    const pw = invitePw.trim();
-    if (!/^\d{6}$/.test(pw)) {
-      showToast("방 비밀번호는 숫자 6자리로 입력해 주세요.");
+
+    if (errs.title || errs.invitePw || errs.dates || errs.time) {
+      setCreateErrors(errs);
+      if (errs.title) createTitleInputRef.current?.focus();
+      else if (errs.invitePw) createPwInputRef.current?.focus();
       return;
     }
 
+    setCreateErrors({});
     setCreating(true);
     try {
       await onCreateRoom(
         {
-          title: title.trim(),
+          title: cleanTitle,
           teamType: "combined",
           teamName: teamNameEnabled ? teamName.trim() : "",
           roles,
@@ -141,7 +182,7 @@ export function HomeView({
           dates,
           startHour,
           endHour,
-          intervalMinutes,
+          intervalMinutes: 30,
           invitePassword: pw,
         },
         pw
@@ -187,11 +228,11 @@ export function HomeView({
 
         {mode === "join" ? (
           <div id="homeJoinPanel" className="identity-panel">
-            <form id="joinByLinkForm" className="stack-md" onSubmit={handleJoinSubmit}>
+            <form id="joinByLinkForm" className="stack-md" noValidate onSubmit={handleJoinSubmit}>
               <div className="form-group">
                 <div className="label-with-info">
                   <label htmlFor="joinLinkInput" className="form-label">
-                    방 코드 또는 초대 링크
+                    방 코드 또는 초대 링크 <span className="req">*</span>
                   </label>
                   <InfoTooltip
                     label="방 코드 입장 안내"
@@ -199,21 +240,33 @@ export function HomeView({
                   />
                 </div>
                 <input
+                  ref={joinLinkInputRef}
                   type="text"
                   id="joinLinkInput"
-                  className="input"
+                  className={`input${joinFieldErrors.link ? " input-error" : ""}`}
                   placeholder="예) room-a1b2c3... 또는 초대 링크"
                   autoComplete="off"
-                  required
+                  aria-invalid={Boolean(joinFieldErrors.link) || undefined}
                   value={joinLink}
-                  onChange={(e) => setJoinLink(e.target.value)}
+                  onChange={(e) => {
+                    setJoinLink(e.target.value);
+                    if (joinFieldErrors.link) {
+                      setJoinFieldErrors((prev) => ({ ...prev, link: undefined }));
+                    }
+                    if (joinError) setJoinError("");
+                  }}
                 />
+                {joinFieldErrors.link && (
+                  <p className="field-error" role="alert">
+                    {joinFieldErrors.link}
+                  </p>
+                )}
               </div>
 
               <div className="form-group">
                 <div className="label-with-info">
                   <label htmlFor="joinPasswordInput" className="form-label">
-                    방 비밀번호
+                    방 비밀번호 <span className="req">*</span>
                   </label>
                   <InfoTooltip
                     label="방 비밀번호 안내"
@@ -223,13 +276,25 @@ export function HomeView({
                 <PasswordInput
                   id="joinPasswordInput"
                   value={joinPassword}
-                  onChange={setJoinPassword}
-                  required
+                  hasError={Boolean(joinFieldErrors.password)}
+                  inputRef={joinPwInputRef}
+                  onChange={(val) => {
+                    setJoinPassword(val);
+                    if (joinFieldErrors.password) {
+                      setJoinFieldErrors((prev) => ({ ...prev, password: undefined }));
+                    }
+                    if (joinError) setJoinError("");
+                  }}
                 />
+                {joinFieldErrors.password && (
+                  <p className="field-error" role="alert">
+                    {joinFieldErrors.password}
+                  </p>
+                )}
               </div>
 
               {joinError && (
-                <p id="joinErrorMsg" className="error-text">
+                <p id="joinErrorMsg" className="error-text" role="alert">
                   {joinError}
                 </p>
               )}
@@ -239,18 +304,6 @@ export function HomeView({
                 <span>입장하기</span>
               </button>
             </form>
-
-            <div className="home-demo-row">
-              <button
-                type="button"
-                id="openDemoRoomBtn"
-                className="demo-link-btn"
-                onClick={() => onOpenRoom("demo-instrument")}
-              >
-                <Icon name="sparkles" className="ui-icon-xs" />
-                <span>데모 방 체험하기</span>
-              </button>
-            </div>
 
             {myRooms.length > 0 && (
               <div id="myRoomsSection" className="my-rooms-section">
@@ -275,6 +328,12 @@ export function HomeView({
                           </span>
                         </div>
                         <div className="my-room-badges">
+                          {room.responsesClosed && (
+                            <span className="closed-badge">
+                              <Icon name="lock" className="ui-icon-xxs" />
+                              <span>마감</span>
+                            </span>
+                          )}
                           {room.isHost && <span className="meta-pill">방장</span>}
                           {ddayInfo && (
                             <span className={`dday-badge${ddayInfo.isPast ? " past" : ""}`}>
@@ -292,21 +351,32 @@ export function HomeView({
           </div>
         ) : (
           <div id="homeCreatePanel" className="identity-panel">
-            <form id="createRoomForm" className="stack-md" onSubmit={handleCreateSubmit}>
+            <form id="createRoomForm" className="stack-md" noValidate onSubmit={handleCreateSubmit}>
               <div className="form-group">
                 <label htmlFor="createRoomTitle" className="form-label">
                   방 이름 <span className="req">*</span>
                 </label>
                 <input
+                  ref={createTitleInputRef}
                   type="text"
                   id="createRoomTitle"
-                  className="input"
+                  className={`input${createErrors.title ? " input-error" : ""}`}
                   placeholder="예) 연습 일정"
                   maxLength={60}
-                  required
+                  aria-invalid={Boolean(createErrors.title) || undefined}
                   value={title}
-                  onChange={(e) => setTitle(e.target.value)}
+                  onChange={(e) => {
+                    setTitle(e.target.value);
+                    if (createErrors.title) {
+                      setCreateErrors((prev) => ({ ...prev, title: undefined }));
+                    }
+                  }}
                 />
+                {createErrors.title && (
+                  <p className="field-error" role="alert">
+                    {createErrors.title}
+                  </p>
+                )}
               </div>
 
               <div className="form-group optional-field-group">
@@ -409,10 +479,21 @@ export function HomeView({
                 <PasswordInput
                   id="createInvitePw"
                   value={invitePw}
-                  onChange={setInvitePw}
+                  hasError={Boolean(createErrors.invitePw)}
+                  inputRef={createPwInputRef}
+                  onChange={(val) => {
+                    setInvitePw(val);
+                    if (createErrors.invitePw) {
+                      setCreateErrors((prev) => ({ ...prev, invitePw: undefined }));
+                    }
+                  }}
                   autoComplete="new-password"
-                  required
                 />
+                {createErrors.invitePw && (
+                  <p className="field-error" role="alert">
+                    {createErrors.invitePw}
+                  </p>
+                )}
               </div>
 
               <div className="form-group">
@@ -479,7 +560,7 @@ export function HomeView({
                       <input
                         type="date"
                         id="createPracticeStartDate"
-                        className="input"
+                        className={`input${createErrors.dates ? " input-error" : ""}`}
                         value={practiceStartDate}
                         onChange={(e) => handleDateRangeChange(e.target.value, practiceEndDate)}
                       />
@@ -489,13 +570,18 @@ export function HomeView({
                       <input
                         type="date"
                         id="createPracticeEndDate"
-                        className="input"
+                        className={`input${createErrors.dates ? " input-error" : ""}`}
                         value={practiceEndDate}
                         onChange={(e) => handleDateRangeChange(practiceStartDate, e.target.value)}
                       />
                     </label>
                   </div>
                 </div>
+                {createErrors.dates && (
+                  <p className="field-error" role="alert">
+                    {createErrors.dates}
+                  </p>
+                )}
               </div>
 
               <div className="form-group">
@@ -505,9 +591,14 @@ export function HomeView({
                     <span>시작</span>
                     <select
                       id="createStartHour"
-                      className="input"
+                      className={`input${createErrors.time ? " input-error" : ""}`}
                       value={startHour}
-                      onChange={(e) => setStartHour(Number(e.target.value))}
+                      onChange={(e) => {
+                        setStartHour(Number(e.target.value));
+                        if (createErrors.time) {
+                          setCreateErrors((prev) => ({ ...prev, time: undefined }));
+                        }
+                      }}
                     >
                       {START_HOURS.map((h) => (
                         <option key={h} value={h}>
@@ -520,9 +611,14 @@ export function HomeView({
                     <span>종료</span>
                     <select
                       id="createEndHour"
-                      className="input"
+                      className={`input${createErrors.time ? " input-error" : ""}`}
                       value={endHour}
-                      onChange={(e) => setEndHour(Number(e.target.value))}
+                      onChange={(e) => {
+                        setEndHour(Number(e.target.value));
+                        if (createErrors.time) {
+                          setCreateErrors((prev) => ({ ...prev, time: undefined }));
+                        }
+                      }}
                     >
                       {END_HOURS.map((h) => (
                         <option key={h} value={h}>
@@ -531,19 +627,12 @@ export function HomeView({
                       ))}
                     </select>
                   </label>
-                  <label className="field-inline">
-                    <span>단위</span>
-                    <select
-                      id="createInterval"
-                      className="input"
-                      value={intervalMinutes}
-                      onChange={(e) => setIntervalMinutes(Number(e.target.value))}
-                    >
-                      <option value={30}>30분</option>
-                      <option value={60}>1시간</option>
-                    </select>
-                  </label>
                 </div>
+                {createErrors.time && (
+                  <p className="field-error" role="alert">
+                    {createErrors.time}
+                  </p>
+                )}
               </div>
 
               <button type="submit" className="btn btn-primary btn-lg" disabled={creating}>

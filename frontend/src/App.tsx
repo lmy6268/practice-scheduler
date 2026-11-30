@@ -91,11 +91,43 @@ export default function App() {
   } | null>(null);
   const [hostSettingsOpen, setHostSettingsOpen] = useState(false);
   const [leavingRoom, setLeavingRoom] = useState(false);
+  const [togglingResponsesClosed, setTogglingResponsesClosed] = useState(false);
 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastIdRef = useRef(0);
   const authRef = useRef(auth);
   authRef.current = auth;
+
+  const isAnyModalOpen = Boolean(inviteModalData || confirmModalData || hostSettingsOpen);
+
+  useEffect(() => {
+    if (!isAnyModalOpen) return;
+    const scrollY = window.scrollY;
+    const prevStyle = {
+      position: document.body.style.position,
+      top: document.body.style.top,
+      left: document.body.style.left,
+      right: document.body.style.right,
+      width: document.body.style.width,
+      overflow: document.body.style.overflow,
+    };
+    document.body.style.position = "fixed";
+    document.body.style.top = `-${scrollY}px`;
+    document.body.style.left = "0";
+    document.body.style.right = "0";
+    document.body.style.width = "100%";
+    document.body.style.overflow = "hidden";
+
+    return () => {
+      document.body.style.position = prevStyle.position;
+      document.body.style.top = prevStyle.top;
+      document.body.style.left = prevStyle.left;
+      document.body.style.right = prevStyle.right;
+      document.body.style.width = prevStyle.width;
+      document.body.style.overflow = prevStyle.overflow;
+      window.scrollTo(0, scrollY);
+    };
+  }, [isAnyModalOpen]);
 
   const showToast = useCallback((message: string) => {
     const id = ++toastIdRef.current;
@@ -189,7 +221,14 @@ export default function App() {
         setResultsCalendarMonth(null);
       }
 
-      if (room.myParticipant) {
+      if (room.responsesClosed) {
+        if (room.myParticipant) {
+          activateParticipantAndEnterWorkspace(room, room.myParticipant, "results");
+        } else {
+          setActiveTab("results");
+          navigateView("workspace");
+        }
+      } else if (room.myParticipant) {
         activateParticipantAndEnterWorkspace(room, room.myParticipant, "input");
       } else {
         navigateView("identity");
@@ -307,17 +346,18 @@ export default function App() {
       if (cancelled) return;
       setAuth(nextAuth);
       authRef.current = nextAuth;
-      setBooted(true);
 
       if (!nextAuth.authenticated) {
         setLoginError((authErrorCode && AUTH_ERROR_MESSAGES[authErrorCode]) || "");
         setView("login");
+        setBooted(true);
         return;
       }
 
       if (nextAuth.user && nextAuth.user.needsNameSetup) {
         setNameSetupIsEdit(false);
         setView("nameSetup");
+        setBooted(true);
         return;
       }
 
@@ -326,6 +366,9 @@ export default function App() {
         await openRoomById(roomId, false, true);
       } else {
         await loadAndRenderHome(false, "join", true);
+      }
+      if (!cancelled) {
+        setBooted(true);
       }
     }
 
@@ -472,6 +515,10 @@ export default function App() {
 
   const handleSaveSchedule = async () => {
     if (!currentRoom || !currentParticipant) return;
+    if (currentRoom.responsesClosed) {
+      showToast("응답이 마감되어 일정을 수정할 수 없습니다.");
+      return;
+    }
     setSavingSchedule(true);
     try {
       const data = await request<{ room: Room; participant: Participant }>(
@@ -582,8 +629,42 @@ export default function App() {
       }
     }
 
+    if (updated.responsesClosed) {
+      setActiveTab("results");
+    }
     setHostSettingsOpen(false);
     showToast("방 설정이 저장되었습니다!");
+  };
+
+  const handleToggleResponsesClosed = async () => {
+    if (!currentRoom || !currentRoom.isHost) {
+      showToast("방장만 응답 마감 상태를 변경할 수 있습니다.");
+      return;
+    }
+    const nextClosed = !Boolean(currentRoom.responsesClosed);
+    setTogglingResponsesClosed(true);
+    try {
+      const data = await request<{ room: Room }>(
+        `/api/rooms/${encodeURIComponent(currentRoom.id)}`,
+        {
+          method: "PUT",
+          body: JSON.stringify({ responsesClosed: nextClosed }),
+        }
+      );
+      setCurrentRoom(data.room);
+      if (nextClosed) {
+        setActiveTab("results");
+      }
+      showToast(
+        nextClosed
+          ? "응답이 마감되었습니다. 더 이상 등록 및 수정이 불가합니다."
+          : "응답 마감이 해제되었습니다. 다시 일정을 등록·수정할 수 있습니다."
+      );
+    } catch (err: any) {
+      showToast(err?.message || "응답 마감 상태 변경에 실패했습니다.");
+    } finally {
+      setTogglingResponsesClosed(false);
+    }
   };
 
   const handleDeleteRoom = async () => {
@@ -711,6 +792,10 @@ export default function App() {
             user={auth.user}
             currentParticipant={currentParticipant}
             onSubmitIdentity={handleSubmitIdentity}
+            onViewResults={() => {
+              setActiveTab("results");
+              navigateView("workspace");
+            }}
           />
         )}
 
@@ -719,12 +804,14 @@ export default function App() {
             room={currentRoom}
             activeTab={activeTab}
             onSwitchTab={(tab) => {
-              if (!currentParticipant) {
+              if (!currentParticipant && !(currentRoom.responsesClosed && tab === "results")) {
                 navigateView("identity");
                 return;
               }
               setActiveTab(tab);
             }}
+            togglingResponsesClosed={togglingResponsesClosed}
+            onToggleResponsesClosed={handleToggleResponsesClosed}
             availability={availability}
             memos={memos}
             editorActiveDay={editorActiveDay}

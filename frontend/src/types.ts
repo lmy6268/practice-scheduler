@@ -19,6 +19,7 @@ export interface RoomSummary {
   participantCount: number;
   isHost?: boolean;
   deadlineDate?: string;
+  responsesClosed?: boolean;
 }
 
 export interface Participant {
@@ -54,6 +55,7 @@ export interface Room {
   startHour: number;
   endHour: number;
   intervalMinutes: number;
+  responsesClosed?: boolean;
   invitePassword?: string;
   isHost?: boolean;
   myParticipant?: Participant | null;
@@ -65,6 +67,7 @@ export interface RoomMeta {
   id?: string;
   title: string;
   deadlineDate?: string;
+  responsesClosed?: boolean;
 }
 
 export type ViewName =

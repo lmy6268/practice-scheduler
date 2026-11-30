@@ -29,8 +29,14 @@ export function GateView({ meta, onVerifyPassword, onBackToHome }: GateViewProps
     e.preventDefault();
     setErrorMsg("");
     const pw = password.trim();
+    if (!pw) {
+      setErrorMsg("숫자 6자리 방 비밀번호를 입력해 주세요.");
+      inputRef.current?.focus();
+      return;
+    }
     if (!/^\d{6}$/.test(pw)) {
       setErrorMsg("방 비밀번호는 숫자 6자리로 입력해 주세요.");
+      inputRef.current?.focus();
       return;
     }
     setSubmitting(true);
@@ -38,6 +44,7 @@ export function GateView({ meta, onVerifyPassword, onBackToHome }: GateViewProps
       await onVerifyPassword(pw);
     } catch (err: any) {
       setErrorMsg(err?.message || "비밀번호 확인에 실패했습니다.");
+      inputRef.current?.focus();
     } finally {
       setSubmitting(false);
     }
@@ -68,20 +75,25 @@ export function GateView({ meta, onVerifyPassword, onBackToHome }: GateViewProps
           />
         </div>
 
-        <form id="gatePasswordForm" className="stack-md" onSubmit={handleSubmit}>
-          <PasswordInput
-            id="gatePasswordInput"
-            className="input input-lg"
-            value={password}
-            onChange={setPassword}
-            required
-            inputRef={inputRef}
-          />
-          {errorMsg && (
-            <p id="gateErrorMsg" className="error-text">
-              {errorMsg}
-            </p>
-          )}
+        <form id="gatePasswordForm" className="stack-md" noValidate onSubmit={handleSubmit}>
+          <div className="form-group">
+            <PasswordInput
+              id="gatePasswordInput"
+              className="input input-lg"
+              value={password}
+              hasError={Boolean(errorMsg)}
+              onChange={(val) => {
+                setPassword(val);
+                if (errorMsg) setErrorMsg("");
+              }}
+              inputRef={inputRef}
+            />
+            {errorMsg && (
+              <p id="gateErrorMsg" className="field-error" role="alert">
+                {errorMsg}
+              </p>
+            )}
+          </div>
           <div className="gate-actions">
             <button type="button" id="gateBackBtn" className="btn btn-ghost" onClick={onBackToHome}>
               목록으로

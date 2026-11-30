@@ -98,7 +98,7 @@ export function ConfirmModal({
           </button>
         </div>
 
-        <form id="confirmScheduleForm" className="stack-md" onSubmit={handleSubmit}>
+        <form id="confirmScheduleForm" className="stack-md" noValidate onSubmit={handleSubmit}>
           <div className="form-group">
             <span className="form-label">선택 날짜 / 요일</span>
             <div id="confirmDateDisplay" className="readonly-pill">

@@ -10,12 +10,14 @@ import {
   computeSlotSummary,
   formatDateLong,
   formatDateShort,
+  formatTimeSlotRange,
   getResultsDayLevel,
   getRoomYearMonths,
   hasParticipantResponded,
   isSlotConfirmed,
   parseLocalDate,
 } from "../utils/schedule";
+import { useMonthSwipe } from "../utils/useMonthSwipe";
 
 interface ResultsTabProps {
   room: Room;
@@ -40,6 +42,8 @@ interface ResultsTabProps {
   onCopyConfirmed: (item: ConfirmedSchedule) => void;
   onDeleteConfirmed: (cid: string) => void;
   onOpenConfirmModal: (dateKey: string, startTime: string) => void;
+  togglingResponsesClosed: boolean;
+  onToggleResponsesClosed: () => void;
 }
 
 export function ResultsTab({
@@ -64,9 +68,40 @@ export function ResultsTab({
   onSelectRecommendation,
   onCopyConfirmed,
   onDeleteConfirmed,
-  onOpenConfirmModal,
+  onOpenConfirmModal: _onOpenConfirmModal,
+  togglingResponsesClosed,
+  onToggleResponsesClosed,
 }: ResultsTabProps) {
   const detailWrapRef = useRef<HTMLDivElement>(null);
+
+  const months = useMemo(
+    () => (room.scheduleMode === "dates" ? getRoomYearMonths(room) : []),
+    [room]
+  );
+  let curMonthIdx = months.findIndex((m) => m.year === calendarYear && m.month === calendarMonth);
+  if (curMonthIdx < 0 && months.length > 0) curMonthIdx = 0;
+
+  const canPrevMonth = room.scheduleMode === "dates" && curMonthIdx > 0;
+  const canNextMonth =
+    room.scheduleMode === "dates" && curMonthIdx >= 0 && curMonthIdx < months.length - 1;
+
+  const goPrevMonth = () => {
+    if (canPrevMonth) {
+      onChangeCalendarMonth(months[curMonthIdx - 1].year, months[curMonthIdx - 1].month);
+    }
+  };
+  const goNextMonth = () => {
+    if (canNextMonth) {
+      onChangeCalendarMonth(months[curMonthIdx + 1].year, months[curMonthIdx + 1].month);
+    }
+  };
+
+  const resultsSwipeHandlers = useMonthSwipe({
+    canPrev: canPrevMonth,
+    canNext: canNextMonth,
+    onPrev: goPrevMonth,
+    onNext: goNextMonth,
+  });
 
   const participants = room.participants || [];
   const total = Math.max(1, participants.length);
@@ -281,13 +316,10 @@ export function ResultsTab({
       );
     }
 
-    const months = getRoomYearMonths(room);
     if (!months.length) {
       return <div className="empty-box">등록된 후보 날짜가 없습니다.</div>;
     }
-    let curIdx = months.findIndex((m) => m.year === calendarYear && m.month === calendarMonth);
-    if (curIdx < 0) curIdx = 0;
-    const { year, month } = months[curIdx];
+    const { year, month } = months[curMonthIdx];
     const firstDay = new Date(year, month, 1);
     const daysInMonth = new Date(year, month + 1, 0).getDate();
     const leadingBlanks = firstDay.getDay();
@@ -340,7 +372,7 @@ export function ResultsTab({
     }
 
     return (
-      <>
+      <div {...resultsSwipeHandlers}>
         <div className="month-cal-header">
           <span className="month-cal-title">
             {year}년 {month + 1}월
@@ -350,12 +382,8 @@ export function ResultsTab({
               type="button"
               className="btn btn-ghost btn-xs"
               aria-label="이전 달"
-              disabled={curIdx === 0}
-              onClick={() => {
-                if (curIdx > 0) {
-                  onChangeCalendarMonth(months[curIdx - 1].year, months[curIdx - 1].month);
-                }
-              }}
+              disabled={!canPrevMonth}
+              onClick={goPrevMonth}
             >
               <Icon name="chevron-left" className="ui-icon-xs" />
             </button>
@@ -363,12 +391,8 @@ export function ResultsTab({
               type="button"
               className="btn btn-ghost btn-xs"
               aria-label="다음 달"
-              disabled={curIdx === months.length - 1}
-              onClick={() => {
-                if (curIdx < months.length - 1) {
-                  onChangeCalendarMonth(months[curIdx + 1].year, months[curIdx + 1].month);
-                }
-              }}
+              disabled={!canNextMonth}
+              onClick={goNextMonth}
             >
               <Icon name="chevron-right" className="ui-icon-xs" />
             </button>
@@ -384,7 +408,7 @@ export function ResultsTab({
           <span className="saturday">토</span>
         </div>
         <div className="month-cal-grid">{cells}</div>
-      </>
+      </div>
     );
   };
 
@@ -438,17 +462,19 @@ export function ResultsTab({
           {renderMemberList(sum.unavailable, dateKey, false)}
         </div>
 
+        {/* 임시 숨김: 연습 일정 확정하기 버튼
         {room.isHost && (
           <button
             type="button"
             id="openConfirmModalBtn"
             className="btn btn-primary"
-            onClick={() => onOpenConfirmModal(dateKey, timeStr)}
+            onClick={() => _onOpenConfirmModal(dateKey, timeStr)}
           >
             <Icon name="calendar" className="ui-icon-sm" />
             <span>이 시간으로 연습 확정하기</span>
           </button>
         )}
+        */}
       </>
     );
   };
@@ -464,8 +490,8 @@ export function ResultsTab({
 
   return (
     <div id="workspaceTabResults" className="tab-panel">
-      <div id="confirmedBannerContainer">
-        {confirmedList.length > 0 && (
+      {confirmedList.length > 0 && (
+        <div id="confirmedBannerContainer">
           <div className="confirmed-banner">
             <strong>
               <Icon name="calendar" className="ui-icon-sm" />
@@ -515,8 +541,8 @@ export function ResultsTab({
               </div>
             ))}
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       <div className="card">
         <div className="section-header-row">
@@ -524,6 +550,24 @@ export function ResultsTab({
             <Icon name="users" />
             <span>참여 현황</span>
           </h3>
+          {room.isHost && (
+            <button
+              type="button"
+              id="toggleResponsesClosedBtn"
+              className={`btn btn-xs ${room.responsesClosed ? "btn-secondary" : "btn-ghost"}`}
+              disabled={togglingResponsesClosed}
+              onClick={onToggleResponsesClosed}
+            >
+              <Icon name="lock" className="ui-icon-xs" />
+              <span>
+                {togglingResponsesClosed
+                  ? "변경 중..."
+                  : room.responsesClosed
+                    ? "응답 다시 열기"
+                    : "응답 마감"}
+              </span>
+            </button>
+          )}
         </div>
         <div id="rosterStatusStrip" className="roster-status-strip">
           {(
@@ -768,13 +812,15 @@ export function ResultsTab({
                     .filter(Boolean)
                     .join(" ");
 
+                  const timeRange = formatTimeSlotRange(timeStr, room.intervalMinutes);
+
                   return (
                     <div key={slotKey} className="time-paint-row results-time-row">
-                      <div className="time-label-cell">{timeStr}</div>
+                      <div className="time-label-cell">{timeRange}</div>
                       <button
                         type="button"
                         className={cls}
-                        title={`${formatDateShort(effectiveActiveDay, room.scheduleMode)} ${timeStr} (${sum.activeCount}명)`}
+                        title={`${formatDateShort(effectiveActiveDay, room.scheduleMode)} ${timeRange} (${sum.activeCount}명)`}
                         onClick={() => onSelectSlot(slotKey)}
                       >
                         {sum.activeCount > 0 ? (

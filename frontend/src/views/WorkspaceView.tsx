@@ -7,6 +7,8 @@ interface WorkspaceViewProps {
   room: Room;
   activeTab: WorkspaceTab;
   onSwitchTab: (tab: WorkspaceTab) => void;
+  togglingResponsesClosed: boolean;
+  onToggleResponsesClosed: () => void;
   // Editor props
   availability: Record<string, string>;
   memos: Record<string, string>;
@@ -44,34 +46,39 @@ interface WorkspaceViewProps {
 }
 
 export function WorkspaceView(props: WorkspaceViewProps) {
+  const isClosed = Boolean(props.room.responsesClosed);
+  const effectiveTab: WorkspaceTab = isClosed ? "results" : props.activeTab;
+
   return (
     <section id="viewWorkspace" className="view-section">
-      <div className="segmented-control workspace-mode-tabs" role="tablist">
-        <button
-          type="button"
-          id="wsTabInputBtn"
-          className={`segment-btn${props.activeTab === "input" ? " active" : ""}`}
-          role="tab"
-          aria-selected={props.activeTab === "input"}
-          onClick={() => props.onSwitchTab("input")}
-        >
-          <Icon name="edit" className="ui-icon-sm" />
-          <span>내 일정</span>
-        </button>
-        <button
-          type="button"
-          id="wsTabResultsBtn"
-          className={`segment-btn${props.activeTab === "results" ? " active" : ""}`}
-          role="tab"
-          aria-selected={props.activeTab === "results"}
-          onClick={() => props.onSwitchTab("results")}
-        >
-          <Icon name="bar-chart" className="ui-icon-sm" />
-          <span>참여 현황</span>
-        </button>
-      </div>
+      {!isClosed && (
+        <div className="segmented-control workspace-mode-tabs" role="tablist">
+          <button
+            type="button"
+            id="wsTabInputBtn"
+            className={`segment-btn${effectiveTab === "input" ? " active" : ""}`}
+            role="tab"
+            aria-selected={effectiveTab === "input"}
+            onClick={() => props.onSwitchTab("input")}
+          >
+            <Icon name="edit" className="ui-icon-sm" />
+            <span>내 일정</span>
+          </button>
+          <button
+            type="button"
+            id="wsTabResultsBtn"
+            className={`segment-btn${effectiveTab === "results" ? " active" : ""}`}
+            role="tab"
+            aria-selected={effectiveTab === "results"}
+            onClick={() => props.onSwitchTab("results")}
+          >
+            <Icon name="bar-chart" className="ui-icon-sm" />
+            <span>참여 현황</span>
+          </button>
+        </div>
+      )}
 
-      {props.activeTab === "input" ? (
+      {effectiveTab === "input" ? (
         <ScheduleInputTab
           room={props.room}
           availability={props.availability}
@@ -80,6 +87,8 @@ export function WorkspaceView(props: WorkspaceViewProps) {
           calendarYear={props.editorCalendarYear}
           calendarMonth={props.editorCalendarMonth}
           saving={props.savingSchedule}
+          togglingResponsesClosed={props.togglingResponsesClosed}
+          onToggleResponsesClosed={props.onToggleResponsesClosed}
           onSelectDay={props.onSelectEditorDay}
           onChangeCalendarMonth={props.onChangeEditorMonth}
           onSetSlotState={props.onSetSlotState}
@@ -110,6 +119,8 @@ export function WorkspaceView(props: WorkspaceViewProps) {
           onCopyConfirmed={props.onCopyConfirmed}
           onDeleteConfirmed={props.onDeleteConfirmed}
           onOpenConfirmModal={props.onOpenConfirmModal}
+          togglingResponsesClosed={props.togglingResponsesClosed}
+          onToggleResponsesClosed={props.onToggleResponsesClosed}
         />
       )}
     </section>

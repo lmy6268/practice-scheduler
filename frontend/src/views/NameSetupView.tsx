@@ -23,7 +23,8 @@ export function NameSetupView({ isEdit, initialName, onSubmitName }: NameSetupVi
     setErrorMsg("");
     const trimmed = name.trim();
     if (!trimmed) {
-      setErrorMsg("이름을 입력해 주세요.");
+      setErrorMsg("사용할 이름을 입력해 주세요. (예: 홍길동)");
+      inputRef.current?.focus();
       return;
     }
     setSubmitting(true);
@@ -47,7 +48,13 @@ export function NameSetupView({ isEdit, initialName, onSubmitName }: NameSetupVi
             설정한 이름은 내 계정에 저장되어 방 생성 및 참여 시 자동으로 사용됩니다.
           </p>
         </div>
-        <form id="nameSetupForm" className="stack-md" style={{ textAlign: "left" }} onSubmit={handleSubmit}>
+        <form
+          id="nameSetupForm"
+          className="stack-md"
+          style={{ textAlign: "left" }}
+          noValidate
+          onSubmit={handleSubmit}
+        >
           <div className="form-group">
             <label htmlFor="accountNameInput" className="form-label">
               이름 <span className="req">*</span>
@@ -56,19 +63,22 @@ export function NameSetupView({ isEdit, initialName, onSubmitName }: NameSetupVi
               ref={inputRef}
               type="text"
               id="accountNameInput"
-              className="input"
+              className={`input${errorMsg ? " input-error" : ""}`}
               placeholder="예) 홍길동"
               maxLength={30}
-              required
+              aria-invalid={Boolean(errorMsg) || undefined}
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                setName(e.target.value);
+                if (errorMsg) setErrorMsg("");
+              }}
             />
+            {errorMsg && (
+              <p id="nameSetupError" className="field-error" role="alert">
+                {errorMsg}
+              </p>
+            )}
           </div>
-          {errorMsg && (
-            <p id="nameSetupError" className="error-text">
-              {errorMsg}
-            </p>
-          )}
           <button type="submit" className="btn btn-primary btn-lg" disabled={submitting}>
             <span>저장하고 계속하기</span>
           </button>

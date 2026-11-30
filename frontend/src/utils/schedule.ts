@@ -96,7 +96,7 @@ export function formatDateLong(dateKey: string, scheduleMode: "dates" | "weekly"
 }
 
 export function formatHourLabel(hour: number): string {
-  return `${String(hour).padStart(2, "0")}:00`;
+  return `${hour}시`;
 }
 
 export function buildTimeSlots(
@@ -119,6 +119,10 @@ export function addMinutesToTimeStr(timeStr: string, addMinutes: number): string
   const nh = Math.floor(total / 60);
   const nm = total % 60;
   return `${String(nh).padStart(2, "0")}:${String(nm).padStart(2, "0")}`;
+}
+
+export function formatTimeSlotRange(timeStr: string, intervalMinutes: number): string {
+  return `${timeStr}~${addMinutesToTimeStr(timeStr, intervalMinutes)}`;
 }
 
 export function generateDateRange(startStr: string, endStr: string): string[] {

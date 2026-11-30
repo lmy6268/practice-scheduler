@@ -1,6 +1,5 @@
 import crypto from "node:crypto";
 import { getDatabase } from "@netlify/database";
-import demoRoomsJson from "../../../data/demo_rooms.json";
 
 export interface UserRecord {
   userToken: string;
@@ -59,13 +58,10 @@ export interface RoomRecord {
   startHour: number;
   endHour: number;
   intervalMinutes: number;
+  responsesClosed: boolean;
   createdAt: string;
   participants: ParticipantRecord[];
   confirmedSchedules: ConfirmedScheduleRecord[];
-}
-
-export function isDemoRoomId(roomId: string): boolean {
-  return String(roomId).startsWith("demo-");
 }
 
 function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
@@ -83,107 +79,6 @@ export function getDb() {
     dbInstance = getDatabase();
   }
   return dbInstance;
-}
-
-let demoSeededPromise: Promise<void> | null = null;
-
-export async function ensureDemoRoomsSeeded(): Promise<void> {
-  if (!demoSeededPromise) {
-    demoSeededPromise = seedDemoRooms().catch((err) => {
-      demoSeededPromise = null;
-      throw err;
-    });
-  }
-  return demoSeededPromise;
-}
-
-async function seedDemoRooms(): Promise<void> {
-  const db = getDb();
-  const roomsMap = (demoRoomsJson as { rooms?: Record<string, any> }).rooms || {};
-  const entries = Object.values(roomsMap);
-  if (!entries.length) return;
-
-  for (const raw of entries) {
-    const existing = await db.sql<{ id: string }>`
-      SELECT id FROM rooms WHERE id = ${String(raw.id)}
-    `;
-    if (existing.length > 0) continue;
-
-    await db.sql`
-      INSERT INTO rooms (
-        id, title, team_type, team_name, host_user_token, host_kakao_id, host_name,
-        invite_password, roles_json, essential_roles_json, deadline_date,
-        practice_start_date, practice_end_date, schedule_mode, dates_json,
-        start_hour, end_hour, interval_minutes, created_at, is_demo
-      ) VALUES (
-        ${String(raw.id)},
-        ${String(raw.title || "")},
-        ${String(raw.teamType || "combined")},
-        ${String(raw.teamName || "")},
-        ${String(raw.hostUserToken || "")},
-        ${String(raw.hostKakaoId || "")},
-        ${String(raw.hostName || "")},
-        ${String(raw.invitePassword || "")},
-        ${JSON.stringify(raw.roles || [])},
-        ${JSON.stringify(raw.essentialRoles || [])},
-        ${String(raw.deadlineDate || "")},
-        ${String(raw.practiceStartDate || "")},
-        ${String(raw.practiceEndDate || "")},
-        ${String(raw.scheduleMode || "dates")},
-        ${JSON.stringify(raw.dates || [])},
-        ${Number(raw.startHour ?? 9)},
-        ${Number(raw.endHour ?? 22)},
-        ${Number(raw.intervalMinutes ?? 30)},
-        ${String(raw.createdAt || "")},
-        1
-      )
-      ON CONFLICT (id) DO NOTHING
-    `;
-
-    for (const p of raw.participants || []) {
-      const avail = p.availability || {};
-      const hasResponded =
-        Boolean(p.hasResponded) ||
-        Object.values(avail).some((v) => v === "available" || v === "maybe");
-      await db.sql`
-        INSERT INTO participants (
-          id, room_id, user_token, kakao_id, name, profile_image,
-          roles_json, availability_json, memos_json, has_responded, updated_at
-        ) VALUES (
-          ${String(p.id)},
-          ${String(raw.id)},
-          ${String(p.userToken || "")},
-          ${String(p.kakaoId || "")},
-          ${String(p.name || "")},
-          ${String(p.profileImage || "")},
-          ${JSON.stringify(p.roles || [])},
-          ${JSON.stringify(avail)},
-          ${JSON.stringify(p.memos || {})},
-          ${hasResponded ? 1 : 0},
-          ${String(p.updatedAt || "")}
-        )
-        ON CONFLICT (id) DO NOTHING
-      `;
-    }
-
-    for (const c of raw.confirmedSchedules || []) {
-      await db.sql`
-        INSERT INTO confirmed_schedules (
-          id, room_id, date, start_time, end_time, location, note, created_at
-        ) VALUES (
-          ${String(c.id)},
-          ${String(raw.id)},
-          ${String(c.date || "")},
-          ${String(c.startTime || "")},
-          ${String(c.endTime || "")},
-          ${String(c.location || "")},
-          ${String(c.note || "")},
-          ${String(c.createdAt || "")}
-        )
-        ON CONFLICT (id) DO NOTHING
-      `;
-    }
-  }
 }
 
 // --- User Repository ---
@@ -450,6 +345,7 @@ async function hydrateRoomRow(row: any): Promise<RoomRecord> {
     startHour: Number(row.start_hour ?? 9),
     endHour: Number(row.end_hour ?? 22),
     intervalMinutes: Number(row.interval_minutes ?? 30),
+    responsesClosed: Boolean(row.responses_closed),
     createdAt: String(row.created_at || ""),
     participants: pRows.map(mapParticipantRow),
     confirmedSchedules: cRows.map(mapConfirmedRow),
@@ -457,7 +353,6 @@ async function hydrateRoomRow(row: any): Promise<RoomRecord> {
 }
 
 export async function getRoomById(roomId: string): Promise<RoomRecord | null> {
-  await ensureDemoRoomsSeeded();
   const db = getDb();
   const rows = await db.sql<any>`SELECT * FROM rooms WHERE id = ${roomId}`;
   if (!rows.length) return null;
@@ -471,7 +366,6 @@ export async function roomExists(roomId: string): Promise<boolean> {
 }
 
 export async function listRoomsForUser(userToken: string, kakaoId: string): Promise<RoomRecord[]> {
-  await ensureDemoRoomsSeeded();
   const db = getDb();
   const rows = await db.sql<any>`
     SELECT DISTINCT r.*
@@ -489,13 +383,12 @@ export async function listRoomsForUser(userToken: string, kakaoId: string): Prom
 
 export async function saveRoom(room: RoomRecord): Promise<void> {
   const db = getDb();
-  const isDemo = isDemoRoomId(room.id) ? 1 : 0;
   await db.sql`
     INSERT INTO rooms (
       id, title, team_type, team_name, host_user_token, host_kakao_id, host_name,
       invite_password, roles_json, essential_roles_json, deadline_date,
       practice_start_date, practice_end_date, schedule_mode, dates_json,
-      start_hour, end_hour, interval_minutes, created_at, is_demo
+      start_hour, end_hour, interval_minutes, responses_closed, created_at, is_demo
     ) VALUES (
       ${room.id}, ${room.title}, ${room.teamType}, ${room.teamName},
       ${room.hostUserToken}, ${room.hostKakaoId}, ${room.hostName},
@@ -503,7 +396,8 @@ export async function saveRoom(room: RoomRecord): Promise<void> {
       ${room.deadlineDate}, ${room.practiceStartDate}, ${room.practiceEndDate},
       ${room.scheduleMode}, ${JSON.stringify(room.dates)},
       ${room.startHour}, ${room.endHour}, ${room.intervalMinutes},
-      ${room.createdAt}, ${isDemo}
+      ${room.responsesClosed ? 1 : 0},
+      ${room.createdAt}, 0
     )
     ON CONFLICT (id) DO UPDATE SET
       title = EXCLUDED.title,
@@ -522,7 +416,8 @@ export async function saveRoom(room: RoomRecord): Promise<void> {
       dates_json = EXCLUDED.dates_json,
       start_hour = EXCLUDED.start_hour,
       end_hour = EXCLUDED.end_hour,
-      interval_minutes = EXCLUDED.interval_minutes
+      interval_minutes = EXCLUDED.interval_minutes,
+      responses_closed = EXCLUDED.responses_closed
   `;
 }
 

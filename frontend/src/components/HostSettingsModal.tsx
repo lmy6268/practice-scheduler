@@ -36,13 +36,22 @@ export function HostSettingsModal({
   );
   const [startHour, setStartHour] = useState(room.startHour);
   const [endHour, setEndHour] = useState(room.endHour);
+  const [responsesClosed, setResponsesClosed] = useState(Boolean(room.responsesClosed));
   const [roles, setRoles] = useState<string[]>([...(room.roles || [])]);
   const [newRole, setNewRole] = useState("");
   const [newInvitePassword, setNewInvitePassword] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<{
+    title?: string;
+    dates?: string;
+    time?: string;
+    password?: string;
+  }>({});
   const [errorMsg, setErrorMsg] = useState("");
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
+  const titleInputRef = useRef<HTMLInputElement>(null);
+  const pwInputRef = useRef<HTMLInputElement>(null);
   const teamNameInputRef = useRef<HTMLInputElement>(null);
   const deadlineInputRef = useRef<HTMLInputElement>(null);
 
@@ -58,23 +67,40 @@ export function HostSettingsModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg("");
-
-    if (startHour >= endHour) {
-      setErrorMsg("시작 시각은 종료 시각보다 빨라야 합니다.");
-      return;
-    }
+    const errs: { title?: string; dates?: string; time?: string; password?: string } = {};
+    const cleanTitle = title.trim();
     const pw = newInvitePassword.trim();
+
+    if (!cleanTitle) {
+      errs.title = "방 이름을 입력해 주세요.";
+    }
+    if (room.scheduleMode === "dates") {
+      if (!practiceStartDate || !practiceEndDate || practiceStartDate > practiceEndDate) {
+        errs.dates = "연습 시작일과 종료일을 올바르게 선택해 주세요.";
+      }
+    }
+    if (startHour >= endHour) {
+      errs.time = "시작 시각은 종료 시각보다 빨라야 합니다.";
+    }
     if (pw && !/^\d{6}$/.test(pw)) {
-      setErrorMsg("새 방 비밀번호는 숫자 6자리로 입력해 주세요.");
+      errs.password = "새 방 비밀번호는 숫자 6자리로 입력해 주세요.";
+    }
+
+    if (errs.title || errs.dates || errs.time || errs.password) {
+      setFieldErrors(errs);
+      if (errs.title) titleInputRef.current?.focus();
+      else if (errs.password) pwInputRef.current?.focus();
       return;
     }
 
+    setFieldErrors({});
     const payload: Record<string, any> = {
-      title: title.trim(),
+      title: cleanTitle,
       teamName: teamNameEnabled ? teamName.trim() : "",
       deadlineDate: deadlineEnabled ? deadlineDate : "",
       startHour,
       endHour,
+      responsesClosed,
       roles,
     };
     if (pw) {
@@ -82,10 +108,6 @@ export function HostSettingsModal({
     }
 
     if (room.scheduleMode === "dates") {
-      if (!practiceStartDate || !practiceEndDate || practiceStartDate > practiceEndDate) {
-        setErrorMsg("연습 시작일과 종료일을 올바르게 입력해 주세요.");
-        return;
-      }
       payload.practiceStartDate = practiceStartDate;
       payload.practiceEndDate = practiceEndDate;
 
@@ -146,20 +168,29 @@ export function HostSettingsModal({
           </button>
         </div>
 
-        <form id="hostSettingsForm" className="stack-md" onSubmit={handleSubmit}>
+        <form id="hostSettingsForm" className="stack-md" noValidate onSubmit={handleSubmit}>
           <div className="form-group">
             <label htmlFor="editRoomTitle" className="form-label">
-              방 이름
+              방 이름 <span className="req">*</span>
             </label>
             <input
+              ref={titleInputRef}
               type="text"
               id="editRoomTitle"
-              className="input"
+              className={`input${fieldErrors.title ? " input-error" : ""}`}
               maxLength={60}
-              required
+              aria-invalid={Boolean(fieldErrors.title) || undefined}
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                if (fieldErrors.title) setFieldErrors((prev) => ({ ...prev, title: undefined }));
+              }}
             />
+            {fieldErrors.title && (
+              <p className="field-error" role="alert">
+                {fieldErrors.title}
+              </p>
+            )}
           </div>
 
           <div className="form-group optional-field-group">
@@ -264,9 +295,12 @@ export function HostSettingsModal({
                   <input
                     type="date"
                     id="editPracticeStartDate"
-                    className="input"
+                    className={`input${fieldErrors.dates ? " input-error" : ""}`}
                     value={practiceStartDate}
-                    onChange={(e) => setPracticeStartDate(e.target.value)}
+                    onChange={(e) => {
+                      setPracticeStartDate(e.target.value);
+                      if (fieldErrors.dates) setFieldErrors((prev) => ({ ...prev, dates: undefined }));
+                    }}
                   />
                 </label>
                 <label className="field-inline">
@@ -274,46 +308,67 @@ export function HostSettingsModal({
                   <input
                     type="date"
                     id="editPracticeEndDate"
-                    className="input"
+                    className={`input${fieldErrors.dates ? " input-error" : ""}`}
                     value={practiceEndDate}
-                    onChange={(e) => setPracticeEndDate(e.target.value)}
+                    onChange={(e) => {
+                      setPracticeEndDate(e.target.value);
+                      if (fieldErrors.dates) setFieldErrors((prev) => ({ ...prev, dates: undefined }));
+                    }}
                   />
                 </label>
               </div>
+              {fieldErrors.dates && (
+                <p className="field-error" role="alert">
+                  {fieldErrors.dates}
+                </p>
+              )}
             </div>
           )}
 
-          <div className="time-range-row">
-            <label className="field-inline">
-              <span>시작 시각</span>
-              <select
-                id="editStartHour"
-                className="input"
-                value={startHour}
-                onChange={(e) => setStartHour(Number(e.target.value))}
-              >
-                {START_HOURS.map((h) => (
-                  <option key={h} value={h}>
-                    {formatHourLabel(h)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field-inline">
-              <span>종료 시각</span>
-              <select
-                id="editEndHour"
-                className="input"
-                value={endHour}
-                onChange={(e) => setEndHour(Number(e.target.value))}
-              >
-                {END_HOURS.map((h) => (
-                  <option key={h} value={h}>
-                    {formatHourLabel(h)}
-                  </option>
-                ))}
-              </select>
-            </label>
+          <div className="form-group">
+            <div className="time-range-row">
+              <label className="field-inline">
+                <span>시작 시각</span>
+                <select
+                  id="editStartHour"
+                  className={`input${fieldErrors.time ? " input-error" : ""}`}
+                  value={startHour}
+                  onChange={(e) => {
+                    setStartHour(Number(e.target.value));
+                    if (fieldErrors.time) setFieldErrors((prev) => ({ ...prev, time: undefined }));
+                  }}
+                >
+                  {START_HOURS.map((h) => (
+                    <option key={h} value={h}>
+                      {formatHourLabel(h)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field-inline">
+                <span>종료 시각</span>
+                <select
+                  id="editEndHour"
+                  className={`input${fieldErrors.time ? " input-error" : ""}`}
+                  value={endHour}
+                  onChange={(e) => {
+                    setEndHour(Number(e.target.value));
+                    if (fieldErrors.time) setFieldErrors((prev) => ({ ...prev, time: undefined }));
+                  }}
+                >
+                  {END_HOURS.map((h) => (
+                    <option key={h} value={h}>
+                      {formatHourLabel(h)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {fieldErrors.time && (
+              <p className="field-error" role="alert">
+                {fieldErrors.time}
+              </p>
+            )}
           </div>
 
           <div className="form-group">
@@ -371,6 +426,29 @@ export function HostSettingsModal({
             </div>
           </div>
 
+          <div className="form-group optional-field-group">
+            <div className="optional-toggle-row">
+              <div className="label-with-info">
+                <label htmlFor="editResponsesClosedToggle" className="form-label">
+                  응답 마감
+                </label>
+                <InfoTooltip
+                  label="응답 마감 안내"
+                  text="켜면 새로운 참여자 등록과 기존 일정 수정이 모두 잠깁니다. 언제든 다시 해제할 수 있습니다."
+                />
+              </div>
+              <label className="toggle-switch">
+                <input
+                  type="checkbox"
+                  id="editResponsesClosedToggle"
+                  checked={responsesClosed}
+                  onChange={(e) => setResponsesClosed(e.target.checked)}
+                />
+                <span className="toggle-slider" aria-hidden="true" />
+              </label>
+            </div>
+          </div>
+
           <div className="form-group">
             <div className="label-with-info">
               <label htmlFor="editInvitePwInput" className="form-label">
@@ -384,10 +462,22 @@ export function HostSettingsModal({
             <PasswordInput
               id="editInvitePwInput"
               value={newInvitePassword}
-              onChange={setNewInvitePassword}
+              hasError={Boolean(fieldErrors.password)}
+              inputRef={pwInputRef}
+              onChange={(val) => {
+                setNewInvitePassword(val);
+                if (fieldErrors.password) {
+                  setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                }
+              }}
               placeholder="변경 시에만 숫자 6자리 입력"
               autoComplete="new-password"
             />
+            {fieldErrors.password && (
+              <p className="field-error" role="alert">
+                {fieldErrors.password}
+              </p>
+            )}
           </div>
 
           {errorMsg && (

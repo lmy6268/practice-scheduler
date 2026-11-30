@@ -5,7 +5,6 @@ import {
   deleteParticipantById,
   deleteRoomById,
   getRoomById,
-  isDemoRoomId,
   listRoomsForUser,
   roomExists,
   saveParticipant,
@@ -121,7 +120,6 @@ function sanitizeMemos(rawMemos: unknown): Record<string, string> {
 
 export function isRoomHost(room: RoomRecord, user: UserRecord | null): boolean {
   if (!user) return false;
-  if (isDemoRoomId(room.id)) return true;
   const hostToken = room.hostUserToken.trim();
   const userToken = user.userToken.trim();
   if (hostToken) {
@@ -202,6 +200,7 @@ export function sanitizeRoom(room: RoomRecord, user: UserRecord | null) {
     startHour: room.startHour,
     endHour: room.endHour,
     intervalMinutes: room.intervalMinutes,
+    responsesClosed: Boolean(room.responsesClosed),
     createdAt: room.createdAt || "",
     participants,
     myParticipant,
@@ -222,6 +221,7 @@ function summarizeRoom(room: RoomRecord, user: UserRecord | null) {
     scheduleMode: room.scheduleMode,
     participantCount: room.participants.length,
     confirmedCount: room.confirmedSchedules.length,
+    responsesClosed: Boolean(room.responsesClosed),
     createdAt: room.createdAt || "",
   };
 }
@@ -269,15 +269,12 @@ export async function createRoom(payload: Record<string, any>, user: UserRecord)
 
   const startHour = Number(payload.startHour ?? 9);
   const endHour = Number(payload.endHour ?? 22);
-  const intervalMinutes = Number(payload.intervalMinutes ?? 30);
-  if (!Number.isInteger(startHour) || !Number.isInteger(endHour) || !Number.isInteger(intervalMinutes)) {
+  const intervalMinutes = 30;
+  if (!Number.isInteger(startHour) || !Number.isInteger(endHour)) {
     throw new HttpError(400, "시간 설정 값이 올바르지 않습니다.");
   }
   if (!(0 <= startHour && startHour < endHour && endHour <= 24)) {
     throw new HttpError(400, "시작 시각은 종료 시각보다 빨라야 합니다.");
-  }
-  if (intervalMinutes !== 30 && intervalMinutes !== 60) {
-    throw new HttpError(400, "시간 단위는 30분 또는 1시간만 가능합니다.");
   }
 
   const deadlineDate = sanitizeDateStr(payload.deadlineDate ?? "", "프로젝트 마감일자");
@@ -319,6 +316,7 @@ export async function createRoom(payload: Record<string, any>, user: UserRecord)
     startHour,
     endHour,
     intervalMinutes,
+    responsesClosed: false,
     createdAt: nowIso(),
     participants: [],
     confirmedSchedules: [],
@@ -350,6 +348,7 @@ export async function getRoomMeta(roomId: string) {
     title: room.title,
     deadlineDate: room.deadlineDate || "",
     scheduleMode: room.scheduleMode,
+    responsesClosed: Boolean(room.responsesClosed),
   };
 }
 
@@ -399,6 +398,10 @@ export async function updateRoom(roomId: string, user: UserRecord, payload: Reco
     room.essentialRoles = room.essentialRoles.filter((r) => roles.includes(r));
   }
 
+  if ("responsesClosed" in payload) {
+    room.responsesClosed = Boolean(payload.responsesClosed);
+  }
+
   const startHour = "startHour" in payload ? Number(payload.startHour) : room.startHour;
   const endHour = "endHour" in payload ? Number(payload.endHour) : room.endHour;
   const intervalMinutes =
@@ -430,9 +433,6 @@ export async function updateRoom(roomId: string, user: UserRecord, payload: Reco
 }
 
 export async function deleteRoom(roomId: string, user: UserRecord): Promise<void> {
-  if (isDemoRoomId(roomId)) {
-    throw new HttpError(403, "데모 방은 삭제할 수 없습니다.");
-  }
   const room = await getRoomOrThrow(roomId);
   if (!isRoomHost(room, user)) {
     throw new HttpError(403, "방장만 방을 삭제할 수 있습니다.");
@@ -461,6 +461,10 @@ export async function upsertParticipant(
 
   const room = await getRoomOrThrow(roomId);
   verifyRoomAccess(room, user, invitePassword);
+
+  if (room.responsesClosed) {
+    throw new HttpError(403, "응답이 마감되어 더 이상 일정을 등록하거나 수정할 수 없습니다.");
+  }
 
   let existing: ParticipantRecord | undefined;
   if (userToken) {

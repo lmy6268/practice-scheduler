@@ -9,6 +9,7 @@ interface PasswordInputProps {
   required?: boolean;
   autoComplete?: string;
   className?: string;
+  hasError?: boolean;
   inputRef?: React.RefObject<HTMLInputElement | null>;
 }
 
@@ -20,6 +21,7 @@ export function PasswordInput({
   required = false,
   autoComplete = "off",
   className = "input",
+  hasError = false,
   inputRef,
 }: PasswordInputProps) {
   const [visible, setVisible] = useState(false);
@@ -32,13 +34,12 @@ export function PasswordInput({
         ref={resolvedRef}
         type={visible ? "text" : "password"}
         id={id}
-        className={className}
+        className={`${className}${hasError ? " input-error" : ""}`}
         placeholder={placeholder}
         inputMode="numeric"
-        pattern="[0-9]{6}"
-        minLength={6}
         maxLength={6}
         autoComplete={autoComplete}
+        aria-invalid={hasError || undefined}
         required={required}
         value={value}
         onChange={(e) => {

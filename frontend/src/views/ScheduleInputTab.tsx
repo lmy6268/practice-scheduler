@@ -1,4 +1,3 @@
-import { useEffect, useRef } from "react";
 import type { Room } from "../types";
 import { Icon } from "../components/Icon";
 import {
@@ -6,8 +5,10 @@ import {
   buildTimeSlots,
   countDaySlots,
   formatDateLong,
+  formatTimeSlotRange,
   getRoomYearMonths,
 } from "../utils/schedule";
+import { useMonthSwipe } from "../utils/useMonthSwipe";
 
 interface ScheduleInputTabProps {
   room: Room;
@@ -17,6 +18,8 @@ interface ScheduleInputTabProps {
   calendarYear: number | null;
   calendarMonth: number | null;
   saving: boolean;
+  togglingResponsesClosed: boolean;
+  onToggleResponsesClosed: () => void;
   onSelectDay: (day: string) => void;
   onChangeCalendarMonth: (year: number, month: number) => void;
   onSetSlotState: (slotKey: string, state: "available" | "none") => void;
@@ -32,50 +35,38 @@ export function ScheduleInputTab({
   calendarYear,
   calendarMonth,
   saving,
+  togglingResponsesClosed,
+  onToggleResponsesClosed,
   onSelectDay,
   onChangeCalendarMonth,
   onSetSlotState,
   onChangeMemo,
   onSave,
 }: ScheduleInputTabProps) {
-  const paintListRef = useRef<HTMLDivElement>(null);
-  const paintingRef = useRef<{
-    active: boolean;
-    targetState: "available" | "none";
-    lastKey: string;
-  }>({ active: false, targetState: "available", lastKey: "" });
+  const months = room.scheduleMode === "dates" ? getRoomYearMonths(room) : [];
+  let curIdx = months.findIndex((m) => m.year === calendarYear && m.month === calendarMonth);
+  if (curIdx < 0 && months.length > 0) curIdx = 0;
 
-  const onSetSlotStateRef = useRef(onSetSlotState);
-  onSetSlotStateRef.current = onSetSlotState;
+  const canPrev = room.scheduleMode === "dates" && curIdx > 0;
+  const canNext = room.scheduleMode === "dates" && curIdx >= 0 && curIdx < months.length - 1;
 
-  useEffect(() => {
-    const handlePointerMove = (e: PointerEvent) => {
-      if (!paintingRef.current.active) return;
-      const el = document.elementFromPoint(e.clientX, e.clientY);
-      const bar = el ? el.closest<HTMLElement>("[data-slot-key]") : null;
-      if (bar && paintListRef.current && paintListRef.current.contains(bar)) {
-        const key = bar.dataset.slotKey || "";
-        if (key && key !== paintingRef.current.lastKey) {
-          paintingRef.current.lastKey = key;
-          onSetSlotStateRef.current(key, paintingRef.current.targetState);
-        }
-      }
-    };
+  const goPrevMonth = () => {
+    if (canPrev) {
+      onChangeCalendarMonth(months[curIdx - 1].year, months[curIdx - 1].month);
+    }
+  };
+  const goNextMonth = () => {
+    if (canNext) {
+      onChangeCalendarMonth(months[curIdx + 1].year, months[curIdx + 1].month);
+    }
+  };
 
-    const stopPainting = () => {
-      paintingRef.current.active = false;
-      paintingRef.current.lastKey = "";
-    };
-
-    window.addEventListener("pointermove", handlePointerMove);
-    window.addEventListener("pointerup", stopPainting);
-    window.addEventListener("pointercancel", stopPainting);
-    return () => {
-      window.removeEventListener("pointermove", handlePointerMove);
-      window.removeEventListener("pointerup", stopPainting);
-      window.removeEventListener("pointercancel", stopPainting);
-    };
-  }, []);
+  const swipeHandlers = useMonthSwipe({
+    canPrev,
+    canNext,
+    onPrev: goPrevMonth,
+    onNext: goNextMonth,
+  });
 
   const renderCalendar = () => {
     const openSet = new Set(room.dates || []);
@@ -123,13 +114,10 @@ export function ScheduleInputTab({
       );
     }
 
-    const months = getRoomYearMonths(room);
     if (!months.length) {
       return <div className="empty-box">등록된 후보 날짜가 없습니다.</div>;
     }
 
-    let curIdx = months.findIndex((m) => m.year === calendarYear && m.month === calendarMonth);
-    if (curIdx < 0) curIdx = 0;
     const { year, month } = months[curIdx];
     const firstDay = new Date(year, month, 1);
     const daysInMonth = new Date(year, month + 1, 0).getDate();
@@ -178,7 +166,7 @@ export function ScheduleInputTab({
     }
 
     return (
-      <>
+      <div {...swipeHandlers}>
         <div className="month-cal-header">
           <span className="month-cal-title">
             {year}년 {month + 1}월
@@ -188,12 +176,8 @@ export function ScheduleInputTab({
               type="button"
               className="btn btn-ghost btn-xs"
               aria-label="이전 달"
-              disabled={curIdx === 0}
-              onClick={() => {
-                if (curIdx > 0) {
-                  onChangeCalendarMonth(months[curIdx - 1].year, months[curIdx - 1].month);
-                }
-              }}
+              disabled={!canPrev}
+              onClick={goPrevMonth}
             >
               <Icon name="chevron-left" className="ui-icon-xs" />
             </button>
@@ -201,12 +185,8 @@ export function ScheduleInputTab({
               type="button"
               className="btn btn-ghost btn-xs"
               aria-label="다음 달"
-              disabled={curIdx === months.length - 1}
-              onClick={() => {
-                if (curIdx < months.length - 1) {
-                  onChangeCalendarMonth(months[curIdx + 1].year, months[curIdx + 1].month);
-                }
-              }}
+              disabled={!canNext}
+              onClick={goNextMonth}
             >
               <Icon name="chevron-right" className="ui-icon-xs" />
             </button>
@@ -222,20 +202,47 @@ export function ScheduleInputTab({
           <span className="saturday">토</span>
         </div>
         <div className="month-cal-grid">{cells}</div>
-      </>
+      </div>
     );
   };
 
   const slots = buildTimeSlots(room.startHour, room.endHour, room.intervalMinutes);
+  const isClosed = Boolean(room.responsesClosed);
 
   return (
     <div id="workspaceTabInput" className="tab-panel">
       <div className="card step-card schedule-input-card">
+        {isClosed && (
+          <div className="closed-notice-banner" role="status">
+            <div className="closed-notice-text">
+              <strong>
+                <Icon name="lock" className="ui-icon-sm" />
+                <span>응답이 마감되었습니다</span>
+              </strong>
+              <p className="muted-text">
+                방장이 응답을 마감하여 더 이상 일정을 수정할 수 없습니다. 등록한 일정은 읽기 전용으로 확인할 수 있습니다.
+              </p>
+            </div>
+            {room.isHost && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-xs"
+                disabled={togglingResponsesClosed}
+                onClick={onToggleResponsesClosed}
+              >
+                {togglingResponsesClosed ? "변경 중..." : "응답 다시 열기"}
+              </button>
+            )}
+          </div>
+        )}
+
         <div className="step-header">
           <div>
             <h3>날짜 선택</h3>
             <p className="muted-text">
-              날짜를 눌러 가능한 시간을 등록하면 해당 날짜가 선택됩니다.
+              {isClosed
+                ? "날짜를 누르면 내가 등록한 시간과 메모를 확인할 수 있습니다."
+                : "날짜를 눌러 가능한 시간을 등록하면 해당 날짜가 선택됩니다."}
             </p>
           </div>
         </div>
@@ -258,41 +265,48 @@ export function ScheduleInputTab({
                 type="text"
                 id="dayMemoInput"
                 className="input"
-                placeholder="예) 저녁 7시 30분부터 합류 가능합니다"
+                placeholder={isClosed ? "등록된 메모 없음" : "예) 저녁 7시 30분부터 합류 가능합니다"}
                 maxLength={120}
                 value={memos[activeDay] || ""}
-                onChange={(e) => onChangeMemo(activeDay, e.target.value)}
+                disabled={isClosed}
+                readOnly={isClosed}
+                onChange={(e) => {
+                  if (!isClosed) onChangeMemo(activeDay, e.target.value);
+                }}
               />
             </div>
 
             <div className="form-group">
               <span className="form-label">시간 선택</span>
-              <div id="timePaintList" ref={paintListRef} className="time-paint-list">
+              <div id="timePaintList" className="time-paint-list">
                 {slots.map((timeStr) => {
                   const slotKey = `${activeDay}|${timeStr}`;
+                  const timeRange = formatTimeSlotRange(timeStr, room.intervalMinutes);
                   const rawState = availability[slotKey];
                   const slotState =
                     rawState === "available" || rawState === "maybe" ? "available" : "none";
                   return (
                     <div key={slotKey} className="time-paint-row">
-                      <div className="time-label-cell">{timeStr}</div>
-                      <div
+                      <div className="time-label-cell">{timeRange}</div>
+                      <button
+                        type="button"
                         className="time-slot-bar"
                         data-slot-key={slotKey}
                         data-state={slotState}
-                        onPointerDown={(e) => {
-                          e.preventDefault();
-                          const nextState = slotState === "available" ? "none" : "available";
-                          paintingRef.current = {
-                            active: true,
-                            targetState: nextState,
-                            lastKey: slotKey,
-                          };
-                          onSetSlotState(slotKey, nextState);
+                        disabled={isClosed}
+                        onClick={() => {
+                          if (isClosed) return;
+                          onSetSlotState(slotKey, slotState === "available" ? "none" : "available");
                         }}
                       >
-                        <span>{slotState === "available" ? "가능" : "터치/드래그로 선택"}</span>
-                      </div>
+                        <span>
+                          {slotState === "available"
+                            ? "가능"
+                            : isClosed
+                              ? "미선택"
+                              : "터치하여 선택"}
+                        </span>
+                      </button>
                     </div>
                   );
                 })}
@@ -306,10 +320,19 @@ export function ScheduleInputTab({
             type="button"
             id="saveAvailabilityBtn"
             className="btn btn-primary btn-lg"
-            disabled={saving}
+            disabled={saving || isClosed}
             onClick={onSave}
           >
-            {saving ? "저장 중..." : "저장"}
+            {isClosed ? (
+              <>
+                <Icon name="lock" className="ui-icon-sm" />
+                <span>응답 마감됨</span>
+              </>
+            ) : saving ? (
+              "저장 중..."
+            ) : (
+              "저장"
+            )}
           </button>
         </div>
       </div>

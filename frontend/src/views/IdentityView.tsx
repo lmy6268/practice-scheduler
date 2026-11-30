@@ -9,6 +9,7 @@ interface IdentityViewProps {
   user: AuthUser | null;
   currentParticipant: Participant | null;
   onSubmitIdentity: (name: string, roles: string[]) => Promise<void>;
+  onViewResults: () => void;
 }
 
 export function IdentityView({
@@ -16,6 +17,7 @@ export function IdentityView({
   user,
   currentParticipant,
   onSubmitIdentity,
+  onViewResults,
 }: IdentityViewProps) {
   const existing = room.myParticipant || currentParticipant;
   const defaultName =
@@ -24,37 +26,47 @@ export function IdentityView({
 
   const [name, setName] = useState(defaultName);
   const [selectedRole, setSelectedRole] = useState(defaultRole);
-  const [errorMsg, setErrorMsg] = useState("");
+  const [nameError, setNameError] = useState("");
+  const [roleError, setRoleError] = useState("");
+  const [submitError, setSubmitError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     setName(defaultName);
     setSelectedRole(defaultRole);
-    setErrorMsg("");
+    setNameError("");
+    setRoleError("");
+    setSubmitError("");
   }, [room.id, defaultName, defaultRole]);
 
   const teamName = String(room.teamName || "").trim();
   const ddayInfo = formatDeadlineDday(room.deadlineDate);
-  const hasBadges = Boolean(teamName || ddayInfo);
+  const isClosed = Boolean(room.responsesClosed);
+  const hasBadges = Boolean(teamName || ddayInfo || isClosed);
   const roomRoles = room.roles || [];
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setErrorMsg("");
+    setNameError("");
+    setRoleError("");
+    setSubmitError("");
     const trimmed = name.trim();
+    let invalid = false;
     if (!trimmed) {
-      setErrorMsg("표시 이름을 입력해 주세요.");
-      return;
+      setNameError("방에서 표시할 이름을 입력해 주세요. (예: 홍길동)");
+      invalid = true;
     }
     if (roomRoles.length > 0 && !selectedRole) {
-      setErrorMsg("역할을 선택해 주세요.");
-      return;
+      setRoleError("참여할 역할을 하나 선택해 주세요.");
+      invalid = true;
     }
+    if (invalid) return;
+
     setSubmitting(true);
     try {
       await onSubmitIdentity(trimmed, selectedRole ? [selectedRole] : []);
     } catch (err: any) {
-      setErrorMsg(err?.message || "입장에 실패했습니다.");
+      setSubmitError(err?.message || "입장에 실패했습니다.");
     } finally {
       setSubmitting(false);
     }
@@ -82,6 +94,12 @@ export function IdentityView({
                     <span>{ddayInfo.fullLabel}</span>
                   </span>
                 )}
+                {isClosed && (
+                  <span className="closed-badge">
+                    <Icon name="lock" className="ui-icon-xs" />
+                    <span>응답 마감</span>
+                  </span>
+                )}
               </div>
             )}
             <h2 id="identityRoomTitle">{room.title}</h2>
@@ -89,11 +107,34 @@ export function IdentityView({
         </div>
 
         <div className="identity-panel">
-          <form id="identitySetupForm" className="stack-md" onSubmit={handleSubmit}>
+          {isClosed ? (
+            <div className="stack-md">
+              <div className="closed-notice-banner" role="status">
+                <div className="closed-notice-text">
+                  <strong>
+                    <Icon name="lock" className="ui-icon-sm" />
+                    <span>응답이 마감된 방입니다</span>
+                  </strong>
+                  <p className="muted-text">
+                    방장이 응답을 마감하여 새로 참여하거나 일정을 등록할 수 없습니다.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary btn-lg"
+                onClick={onViewResults}
+              >
+                <Icon name="bar-chart" />
+                <span>참여 현황 보기</span>
+              </button>
+            </div>
+          ) : (
+            <form id="identitySetupForm" className="stack-md" noValidate onSubmit={handleSubmit}>
             <div className="form-group">
               <div className="label-with-info">
                 <label htmlFor="participantNameInput" className="form-label">
-                  표시 이름
+                  표시 이름 <span className="req">*</span>
                 </label>
                 <InfoTooltip
                   label="표시 이름 안내"
@@ -103,36 +144,54 @@ export function IdentityView({
               <input
                 type="text"
                 id="participantNameInput"
-                className="input"
+                className={`input${nameError ? " input-error" : ""}`}
                 placeholder="예) 홍길동"
                 maxLength={30}
-                required
+                aria-invalid={Boolean(nameError) || undefined}
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (nameError) setNameError("");
+                }}
               />
+              {nameError && (
+                <p className="field-error" role="alert">
+                  {nameError}
+                </p>
+              )}
             </div>
 
             {roomRoles.length > 0 && (
               <div id="identityRoleGroup" className="form-group">
-                <span className="form-label">내 역할 선택</span>
+                <span className="form-label">
+                  내 역할 선택 <span className="req">*</span>
+                </span>
                 <div id="identityRolePicker" className="role-picker-grid">
                   {roomRoles.map((role) => (
                     <button
                       key={role}
                       type="button"
                       className={`role-pick-btn${selectedRole === role ? " selected" : ""}`}
-                      onClick={() => setSelectedRole(role)}
+                      onClick={() => {
+                        setSelectedRole(role);
+                        if (roleError) setRoleError("");
+                      }}
                     >
                       {role}
                     </button>
                   ))}
                 </div>
+                {roleError && (
+                  <p className="field-error" role="alert">
+                    {roleError}
+                  </p>
+                )}
               </div>
             )}
 
-            {errorMsg && (
-              <p id="identityNewError" className="error-text">
-                {errorMsg}
+            {submitError && (
+              <p id="identityNewError" className="error-text" role="alert">
+                {submitError}
               </p>
             )}
 
@@ -146,6 +205,7 @@ export function IdentityView({
               <span>일정 등록하기</span>
             </button>
           </form>
+          )}
         </div>
       </div>
     </section>

@@ -119,12 +119,25 @@ async function requireUser(req: Request, context: Context): Promise<UserRecord> 
   return user;
 }
 
+function getRequestOrigin(req: Request, url: URL): string {
+  const origHost = (req.headers.get("x-original-host") || "").split(",")[0].trim();
+  const fwdHost = (req.headers.get("x-forwarded-host") || "").split(",")[0].trim();
+  const fwdProto = (req.headers.get("x-forwarded-proto") || "").split(",")[0].trim();
+  const resolvedHost = origHost || fwdHost;
+  if (resolvedHost) {
+    const proto = fwdProto || url.protocol.replace(":", "") || "http";
+    return `${proto}://${resolvedHost}`;
+  }
+  return url.origin;
+}
+
 export default async function handler(req: Request, context: Context): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname;
   const method = req.method.toUpperCase();
-  const isHttps = url.protocol === "https:";
-  const kakao = getKakaoConfig(url.origin);
+  const origin = getRequestOrigin(req, url);
+  const isHttps = origin.startsWith("https://");
+  const kakao = getKakaoConfig(origin);
 
   try {
     // --- Kakao OAuth ---
